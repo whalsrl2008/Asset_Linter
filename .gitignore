@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Local Qt libraries installed with Blender's pip (~350MB, see README)
+.qtlibs/
+
+# Build output (rebuild with `extension build --split-platforms`)
+dist/
+*.zip
+
+# Blender backups
+*.blend[0-9]
+*.blend[0-9][0-9]
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

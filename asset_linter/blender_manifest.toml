@@ -1,0 +1,32 @@
+schema_version = "1.0.0"
+
+id = "asset_linter"
+version = "0.1.0"
+name = "Asset Linter"
+tagline = "Lint object, material and texture names against a convention"
+maintainer = "jomingi"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+tags = ["Pipeline", "Material"]
+
+# Qt sheet window dependencies. `--split-platforms` builds one package per platform with only its wheels.
+# PySide6 6.12 needs macOS 14 or later.
+platforms = ["windows-x64", "macos-arm64"]
+wheels = [
+  "./wheels/pyside6_essentials-6.12.0-cp310-abi3-win_amd64.whl",
+  "./wheels/shiboken6-6.12.0-cp310-abi3-win_amd64.whl",
+  "./wheels/pyside6_essentials-6.12.0-cp310-abi3-macosx_14_0_universal2.whl",
+  "./wheels/shiboken6-6.12.0-cp310-abi3-macosx_14_0_universal2.whl",
+  "./wheels/blender_qt-0.4.2-py3-none-any.whl",
+  "./wheels/QDarkStyle-3.2.3-py2.py3-none-any.whl",
+  "./wheels/QtPy-2.4.3-py3-none-any.whl",
+]
+
+[permissions]
+files = "Save/load naming convention presets and export CSV reports"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "/.git/", "/*.zip"]
