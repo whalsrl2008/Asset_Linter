@@ -8,8 +8,8 @@
 
 | 플랫폼 | 패키지 | 비고 |
 |---|---|---|
-| Windows (x64) | `dist/asset_linter-0.2.0-windows_x64.zip` | Windows 11 + Blender 5.1 / 5.0에서 확인 |
-| macOS (Apple Silicon) | `dist/asset_linter-0.2.0-macos_arm64.zip` | macOS 14 이상 |
+| Windows (x64) | `dist/asset_linter-0.2.1-windows_x64.zip` | Windows 11 + Blender 5.1 / 5.0에서 확인 |
+| macOS (Apple Silicon) | `dist/asset_linter-0.2.1-macos_arm64.zip` | macOS 14 이상 |
 
 패키지 다시 만들기 (`asset_linter/wheels`의 wheel을 플랫폼별로 나눠 담음):
 
@@ -52,7 +52,11 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
 
 ## Qt 시트 창 (프로토타입)
 
-PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 있으면 Scan 옆에 **Qt** 버튼이 생깁니다. 누르면 Blender 위에 붙어 있는 별도 Qt 창이 열립니다. 이 창에서는 열 정렬(기본: 오류 먼저), 열 너비 조절, 종류·문제 필터, 이름 검색, 여러 행 선택 후 일괄 적용, 이름 셀 더블클릭 편집을 할 수 있습니다. 행을 선택하면 메인 창에서 View Selected와 Shader Editor 표시가 일어납니다.
+PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 있으면 Scan 옆에 **Qt** 버튼이 생깁니다. 누르면 Blender 위에 붙어 있는 별도 Qt 창이 열립니다. 이 창에서는 열 정렬(기본: 오류 먼저), 열 너비 조절, 문제 필터, 이름 검색, 여러 행 선택 후 일괄 적용, 이름 셀 더블클릭 편집을 할 수 있습니다. 행을 선택하면 메인 창에서 View Selected와 Shader Editor 표시가 일어납니다.
+
+패널과 같은 **1 Objects → 2 Materials → 3 Export** 단계 탭이 있고, 패널과 서로 동기화됩니다. 단계를 통과하면 **Next** 버튼이 나오고, 3단계에서는 아래 버튼이 **Export USDZ…**로 바뀝니다.
+
+창 크기와 글자는 Blender의 UI 배율(OS 디스플레이 배율 × Resolution Scale)을 따라갑니다. 예를 들어 4K 모니터에서 Windows 150%이면 1.5배로 그립니다. 배율은 창을 처음 열 때 정해지므로, Resolution Scale을 바꾸면 Blender를 다시 시작해야 Qt 창에 반영됩니다.
 
 라이브러리는 Blender Python으로 프로젝트의 `.qtlibs` 폴더에 설치합니다 (약 350MB, Blender 설치 폴더는 건드리지 않음):
 

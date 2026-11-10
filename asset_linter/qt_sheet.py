@@ -5,7 +5,10 @@ Nothing Qt-related is imported until the window is first opened.
 """
 
 import importlib.util
+import os
 import sys
+
+import bpy
 
 _window = None
 _initialized = False
@@ -82,6 +85,22 @@ def _patch_macos_attachment():
     macos.bind_widget = bind_widget
 
 
+def _match_blender_scale():
+    """Make Qt follow Blender's UI scale (Resolution Scale x OS display scaling).
+
+    blender-qt sets QT_SCALE_FACTOR=1 and QT_FONT_DPI=96 with setdefault, which ignores Windows
+    display scaling: at 150% the sheet drew text at 2/3 of Blender's size. Retina is handled by Qt
+    itself (device pixel ratio 2, matching Blender's pixel_size), so system.ui_scale alone is the
+    factor on every platform. Only takes effect before the QApplication exists.
+    """
+    from PySide6 import QtWidgets
+
+    if "QT_SCALE_FACTOR" in os.environ or QtWidgets.QApplication.instance() is not None:
+        return
+    scale = bpy.context.preferences.system.ui_scale or 1.0
+    os.environ["QT_SCALE_FACTOR"] = f"{scale:.3g}"
+
+
 def open_window():
     global _window, _initialized
     import blender_qt
@@ -89,6 +108,7 @@ def open_window():
     if not _initialized:
         if sys.platform == "darwin":
             _patch_macos_attachment()
+        _match_blender_scale()
         blender_qt.init()
         _initialized = True
 

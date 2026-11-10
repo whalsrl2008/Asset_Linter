@@ -5,13 +5,11 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
 from . import navigation, operators, rules, scanner
-from .properties import SCOPE_ITEMS
+from .properties import SCOPE_ITEMS, STAGE_ITEMS, STAGE_KINDS
 
 COLUMNS = ("Type", "Name", "Status", "Issue", "Suggestion", "Info")
 COL_NAME, COL_STATUS, COL_SUGGESTION = 1, 2, 4
-KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Flatten"}
-KIND_FILTERS = (("All", 'ALL'), ("Objects", 'OBJECT'), ("Materials", 'MATERIAL'), ("Textures", 'TEXTURE'),
-                ("Flatten (export)", 'FLATTEN'))
+KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader"}
 STATUS_LABELS = {cv.OK: "OK", cv.WARNING: "Warning", cv.ERROR: "Error"}
 STATUS_RANK = {cv.ERROR: 0, cv.WARNING: 1, cv.OK: 2}
 STATUS_COLORS = {
@@ -29,7 +27,12 @@ QTableView { font-size: 8pt; }
 QHeaderView::section { padding: 3px 8px; font-size: 8pt; font-weight: bold; }
 QTableView::item { padding: 0 6px; }
 QPushButton { padding: 4px 12px; }
+QPushButton#step { padding: 6px 16px; text-align: left; }
+QPushButton#step:checked { background-color: #346792; border-color: #4A8FC7; color: white; }
+QPushButton#next { font-weight: bold; }
 QLabel#statusLine { color: #9DA9B5; padding: 2px; }
+QLabel#stepHint { color: #9DA9B5; }
+QToolTip { font-size: 8pt; padding: 3px 6px; }
 """
 
 
@@ -94,7 +97,7 @@ class SheetModel(QtCore.QAbstractTableModel):
         super().__init__(parent)
         self.all_rows = []
         self.rows = []
-        self.kind = 'ALL'
+        self.kinds = STAGE_KINDS['OBJECTS']
         self.issues_only = False
         self.text = ""
         self.sort_column = -1
@@ -159,9 +162,9 @@ class SheetModel(QtCore.QAbstractTableModel):
 
     # MARK: filtering and sorting
 
-    def set_filter(self, kind=None, issues_only=None, text=None):
-        if kind is not None:
-            self.kind = kind
+    def set_filter(self, kinds=None, issues_only=None, text=None):
+        if kinds is not None:
+            self.kinds = kinds
         if issues_only is not None:
             self.issues_only = issues_only
         if text is not None:
@@ -174,7 +177,7 @@ class SheetModel(QtCore.QAbstractTableModel):
         self._publish()
 
     def _accepts(self, row):
-        if self.kind != 'ALL' and row.kind != self.kind:
+        if row.kind not in self.kinds:
             return False
         if self.issues_only and row.status == cv.OK:
             return False
@@ -222,32 +225,55 @@ class SheetWindow(QtWidgets.QWidget):
         scan = QtWidgets.QPushButton("Scan")
         scan.clicked.connect(self.scan)
 
-        self.kind = QtWidgets.QComboBox()
-        for label, key in KIND_FILTERS:
-            self.kind.addItem(label, key)
-        self.kind.currentIndexChanged.connect(lambda: self.model.set_filter(kind=self.kind.currentData()))
         self.issues_only = QtWidgets.QCheckBox("Issues only")
         self.issues_only.toggled.connect(lambda on: self.model.set_filter(issues_only=on))
         self.search = QtWidgets.QLineEdit()
         self.search.setPlaceholderText("Filter by name")
         self.search.textChanged.connect(lambda text: self.model.set_filter(text=text))
-
         self.auto_focus = QtWidgets.QCheckBox("Focus on select")
         self.auto_focus.setChecked(True)
-        apply_selected = QtWidgets.QPushButton("Apply to Selected")
-        apply_selected.clicked.connect(self.apply_selected)
-        apply_visible = QtWidgets.QPushButton("Apply All Visible")
-        apply_visible.clicked.connect(self.apply_visible)
 
         toolbar = QtWidgets.QHBoxLayout()
         for widget in (self.scope, scan):
             toolbar.addWidget(widget)
         toolbar.addSpacing(16)
-        for widget in (self.kind, self.issues_only, self.search):
+        for widget in (self.issues_only, self.search):
             toolbar.addWidget(widget)
         toolbar.addStretch(1)
-        for widget in (self.auto_focus, apply_selected, apply_visible):
-            toolbar.addWidget(widget)
+        toolbar.addWidget(self.auto_focus)
+
+        # Steps, shared with the Blender panel through scene.asset_linter.stage.
+        self.step_buttons = {}
+        self.step_group = QtWidgets.QButtonGroup(self)
+        self.step_group.setExclusive(True)
+        steps = QtWidgets.QHBoxLayout()
+        steps.setSpacing(4)
+        for number, (key, label, description, *_) in enumerate(STAGE_ITEMS, 1):
+            button = QtWidgets.QPushButton(f"{number}  {label}")
+            button.setObjectName("step")
+            button.setCheckable(True)
+            button.setToolTip(description)
+            button.clicked.connect(lambda _checked=False, key=key: self.set_stage(key))
+            self.step_group.addButton(button)
+            self.step_buttons[key] = (button, f"{number}  {label}")
+            steps.addWidget(button)
+        steps.addStretch(1)
+        self.step_hint = QtWidgets.QLabel()
+        self.step_hint.setObjectName("stepHint")
+        steps.addWidget(self.step_hint)
+        self.next_step = QtWidgets.QPushButton()
+        self.next_step.setObjectName("next")
+        self.next_step.clicked.connect(self.go_next_stage)
+        steps.addWidget(self.next_step)
+
+        # Bottom row: naming steps rename, the export step exports.
+        self.apply_selected_button = QtWidgets.QPushButton("Apply to Selected")
+        self.apply_selected_button.clicked.connect(self.apply_selected)
+        self.apply_visible_button = QtWidgets.QPushButton("Apply All Visible")
+        self.apply_visible_button.clicked.connect(self.apply_visible)
+        self.export_button = QtWidgets.QPushButton("Export USDZ…")
+        self.export_button.setToolTip("Scan again and export; refused while any step has errors")
+        self.export_button.clicked.connect(self.export_usdz)
 
         self.table = QtWidgets.QTableView()
         self.table.setModel(self.model)
@@ -277,13 +303,20 @@ class SheetWindow(QtWidgets.QWidget):
         self.status = QtWidgets.QLabel()
         self.status.setObjectName("statusLine")
 
+        bottom = QtWidgets.QHBoxLayout()
+        bottom.addWidget(self.status, 1)
+        for widget in (self.apply_selected_button, self.apply_visible_button, self.export_button):
+            bottom.addWidget(widget)
+
         toolbar.setSpacing(6)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 8)
         layout.setSpacing(8)
         layout.addLayout(toolbar)
+        layout.addLayout(steps)
         layout.addWidget(self.table, 1)
-        layout.addWidget(self.status)
+        layout.addLayout(bottom)
+        self._shown_stage = None
 
         self.setStyleSheet(_stylesheet())
 
@@ -314,7 +347,8 @@ class SheetWindow(QtWidgets.QWidget):
             if self.isVisible():
                 items = bpy.context.scene.asset_linter.items
                 names = [item.target.name if item.target else "(removed)" for item in items]
-                if names != [row.name for row in self.model.all_rows]:
+                stage = bpy.context.scene.asset_linter.stage  # the Blender panel may have switched steps
+                if names != [row.name for row in self.model.all_rows] or stage != self._shown_stage:
                     self.refresh()
         except RuntimeError:
             return None  # the Qt object was destroyed: stop polling
@@ -325,22 +359,83 @@ class SheetWindow(QtWidgets.QWidget):
         index = self.scope.findData(state.scope)
         if index >= 0:
             self.scope.setCurrentIndex(index)
+        self.model.kinds = STAGE_KINDS[state.stage]
         self.model.refresh()
-        counts = {status: 0 for status in STATUS_LABELS}
-        for row in self.model.all_rows:
-            counts[row.status] += 1
-        summary = (f"{len(self.model.all_rows)} items · {counts[cv.ERROR]} errors · "
-                   f"{counts[cv.WARNING]} warnings")
+        self._update_steps(state)
+        shown = [row for row in self.model.all_rows if row.kind in self.model.kinds]
+        errors = sum(row.status == cv.ERROR for row in shown)
+        warnings = sum(row.status == cv.WARNING for row in shown)
+        summary = f"{len(shown)} items · {errors} errors · {warnings} warnings"
         if not self.model.all_rows:
             summary = "No items yet. Press Scan."
         self.status.setText(f"{summary}    {note}" if note else summary)
 
-    def scan(self):
+    def _update_steps(self, state):
+        """Step buttons show each step's status; the current step decides the bottom buttons."""
+        s = bpy.context.scene.asset_linter_conv
+        counts = rules.stage_counts(state, s)
+        scanned = bool(state.items)
+        for key, (button, label) in self.step_buttons.items():
+            errors, warnings = counts[key]
+            status = cv.ERROR if errors else cv.WARNING if warnings else cv.OK
+            button.setIcon(STATUS_ICONS[status] if scanned else QtGui.QIcon())
+            detail = f"{errors} errors" if errors else f"{warnings} warnings" if warnings else "clear"
+            button.setText(f"{label}   {detail}" if scanned else label)
+            button.setChecked(key == state.stage)
+
+        keys = [key for key, *_ in STAGE_ITEMS]
+        index = keys.index(state.stage)
+        errors, _ = counts[state.stage]
+        following = STAGE_ITEMS[index + 1] if index + 1 < len(keys) else None
+        self.next_step.setVisible(scanned and following is not None and not errors)
+        if following is not None:
+            self.next_step.setText(f"Next: {following[1]}  →")
+        if not scanned:
+            self.step_hint.setText("")
+        elif errors and following is None:
+            self.step_hint.setText("Export is refused until these are fixed (or 'Export Anyway')")
+        elif errors:
+            self.step_hint.setText("Fix the errors in this step before moving on")
+        elif following is None:
+            self.step_hint.setText("Ready to export")
+        else:
+            self.step_hint.setText("")
+
+        export_step = state.stage == 'EXPORT'
+        self.apply_selected_button.setVisible(not export_step)
+        self.apply_visible_button.setVisible(not export_step)
+        self.export_button.setVisible(export_step)
+        self._shown_stage = state.stage
+
+    def set_stage(self, key):
         state = bpy.context.scene.asset_linter
+        if state.stage != key:
+            state.stage = key
+            _redraw_blender()
+        self.table.clearSelection()
+        self.refresh()
+
+    def go_next_stage(self):
+        keys = [key for key, *_ in STAGE_ITEMS]
+        index = keys.index(bpy.context.scene.asset_linter.stage)
+        if index + 1 < len(keys):
+            self.set_stage(keys[index + 1])
+
+    def scan(self):
+        scene = bpy.context.scene
+        state = scene.asset_linter
         state.scope = self.scope.currentData()
         with bpy.context.temp_override(**_override()):
             scanner.scan(bpy.context, state)
+        operators.open_first_failing_stage(state, scene.asset_linter_conv)
+        _redraw_blender()
         self.refresh()
+
+    def export_usdz(self):
+        # Blender's file browser opens in the main window; the operator rescans and gates the export.
+        with bpy.context.temp_override(**_override()):
+            bpy.ops.asset_linter.export_usdz('INVOKE_DEFAULT')
+        self.refresh("Choose where to save in the Blender window")
 
     # MARK: navigation
 
@@ -385,6 +480,12 @@ class SheetWindow(QtWidgets.QWidget):
             if renamed:
                 bpy.ops.ed.undo_push(message="Asset Linter: Apply Suggestions")
         self.refresh(f"Renamed {renamed} item(s)")
+
+
+def _redraw_blender():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            area.tag_redraw()
 
 
 # MARK: Blender handlers
