@@ -76,6 +76,9 @@ def focus_item(context, item, state):
         message = focus_object(context, obj)
         obj.active_material_index = slot_index
     node_name = item.node_name if item.kind == 'TEXTURE' else ""
+    if item.kind == 'FLATTEN':
+        from . import flatten
+        node_name = next((issue.node_name for issue in flatten.check(material) if issue.node_name), "")
     show_in_shader_editor(context, material, pin=obj is None, node_name=node_name,
                           open_new=state.open_shader_editor)
     return message

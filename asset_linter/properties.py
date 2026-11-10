@@ -15,8 +15,16 @@ KIND_ITEMS = [
     ('OBJECT', "Objects", "Object names", 'OBJECT_DATA', 1),
     ('MATERIAL', "Materials", "Material names", 'MATERIAL', 2),
     ('TEXTURE', "Textures", "Image texture names used in shaders", 'IMAGE_DATA', 3),
+    ('FLATTEN', "Flatten", "Material shader setups that USD / USDZ export would lose", 'NODETREE', 4),
 ]
-FILTER_ITEMS = [('ALL', "All", "Show every item", 'PRESET', 0)] + KIND_ITEMS
+
+# The checks run in this order: object names, then material and texture names, then export readiness.
+STAGE_ITEMS = [
+    ('OBJECTS', "Objects", "Step 1: object names", 'OBJECT_DATA', 0),
+    ('MATERIALS', "Materials", "Step 2: material and texture names", 'MATERIAL', 1),
+    ('EXPORT', "Export", "Step 3: shaders must be flat (image textures only) before USDZ export", 'EXPORT', 2),
+]
+STAGE_KINDS = {'OBJECTS': {'OBJECT'}, 'MATERIALS': {'MATERIAL', 'TEXTURE'}, 'EXPORT': {'FLATTEN'}}
 
 ROLE_ITEMS = [
     ('NONE', "Unknown", "Usage could not be detected, no suffix is required"),
@@ -103,7 +111,7 @@ class ASSETLINTER_Item(PropertyGroup):
     def target(self):
         if self.kind == 'OBJECT':
             return self.obj
-        if self.kind == 'MATERIAL':
+        if self.kind in {'MATERIAL', 'FLATTEN'}:
             return self.mat
         return self.image
 
@@ -115,11 +123,25 @@ def _on_active_index(self, context):
         navigation.focus_item(context, self.items[self.active_index], self)
 
 
+def _on_stage(self, context):
+    """Keep the active row inside the step being shown, without jumping the viewport."""
+    kinds = STAGE_KINDS[self.stage]
+    if 0 <= self.active_index < len(self.items) and self.items[self.active_index].kind in kinds:
+        return
+    first = next((i for i, item in enumerate(self.items) if item.kind in kinds), None)
+    if first is not None:
+        navigation.suppress_focus = True
+        try:
+            self.active_index = first
+        finally:
+            navigation.suppress_focus = False
+
+
 class ASSETLINTER_State(PropertyGroup):
     items: CollectionProperty(type=ASSETLINTER_Item)
     active_index: IntProperty(update=_on_active_index)
     scope: EnumProperty(name="Scope", items=SCOPE_ITEMS, default='SCENE')
-    filter_kind: EnumProperty(name="Show", items=FILTER_ITEMS, default='ALL')
+    stage: EnumProperty(name="Step", items=STAGE_ITEMS, default='OBJECTS', update=_on_stage)
     issues_only: BoolProperty(name="Issues Only", default=False)
     auto_focus: BoolProperty(name="Focus on Select", default=True,
                              description="Frame the item in the 3D View / Shader Editor when it is selected in the sheet")

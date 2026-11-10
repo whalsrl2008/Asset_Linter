@@ -8,7 +8,7 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
 from . import inventory, navigation, rules, scanner
-from .properties import ROLE_LABELS, SCOPE_ITEMS
+from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
 def _state(context):
@@ -32,10 +32,19 @@ class ASSETLINTER_OT_scan(Operator):
     def execute(self, context):
         state, s = _state(context)
         n_obj, n_mat, n_tex = scanner.scan(context, state)
-        set_active_index(state, 0)
-        issues = sum(1 for item in state.items if rules.evaluate(item, s, False).status != cv.OK)
+        open_first_failing_stage(state, s)
+        counts = rules.stage_counts(state, s)
+        issues = sum(errors + warnings for errors, warnings in counts.values())
         self.report({'INFO'}, f"{n_obj} objects, {n_mat} materials, {n_tex} textures - {issues} with issues")
         return {'FINISHED'}
+
+
+def open_first_failing_stage(state, s):
+    """Go to the first step that still has errors (the last step when everything passes)."""
+    counts = rules.stage_counts(state, s)
+    state.stage = next((key for key, *_ in STAGE_ITEMS if counts[key][0]), STAGE_ITEMS[-1][0])
+    visible = rules.visible_indices(state, s)
+    set_active_index(state, visible[0] if visible else 0)
 
 
 class ASSETLINTER_OT_step(Operator):
@@ -218,6 +227,46 @@ class ASSETLINTER_OT_export_csv(Operator, ExportHelper):
         return {'FINISHED'}
 
 
+class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
+    bl_idname = "asset_linter.export_usdz"
+    bl_label = "Export USDZ"
+    bl_description = ("Scan again, then export to USDZ. Refuses while any step has errors, "
+                      "unless 'Export Anyway' is checked")
+
+    filename_ext = ".usdz"
+    filter_glob: StringProperty(default="*.usdz", options={'HIDDEN'})
+    export_anyway: BoolProperty(name="Export Anyway", default=False,
+                                description="Export even though some checks still have errors")
+
+    def invoke(self, context, event):
+        state, s = _state(context)
+        scanner.scan(context, state)
+        open_first_failing_stage(state, s)
+        return super().invoke(context, event)
+
+    def draw(self, context):
+        state, s = _state(context)
+        counts = rules.stage_counts(state, s)
+        col = self.layout.column(align=True)
+        for key, label, _, icon, _ in STAGE_ITEMS:
+            errors, warnings = counts[key]
+            status = 'CANCEL' if errors else 'ERROR' if warnings else 'CHECKMARK'
+            col.label(text=f"{label}: {errors} errors, {warnings} warnings", icon=status)
+        self.layout.prop(self, "export_anyway")
+
+    def execute(self, context):
+        state, s = _state(context)
+        failing = [label for key, label, *_ in STAGE_ITEMS if rules.stage_counts(state, s)[key][0]]
+        if failing and not self.export_anyway:
+            open_first_failing_stage(state, s)
+            self.report({'ERROR'}, f"Fix the errors first ({', '.join(failing)}) or check 'Export Anyway'")
+            return {'CANCELLED'}
+        result = bpy.ops.wm.usd_export(filepath=self.filepath, selected_objects_only=state.scope == 'SELECTED')
+        if 'FINISHED' in result:
+            self.report({'INFO'}, f"Exported {self.filepath}")
+        return result
+
+
 class ASSETLINTER_OT_open_window(Operator):
     bl_idname = "asset_linter.open_window"
     bl_label = "Open Sheet Window"
@@ -277,6 +326,7 @@ classes = (
     ASSETLINTER_OT_preset_load,
     ASSETLINTER_OT_export_csv,
     ASSETLINTER_OT_export_objects,
+    ASSETLINTER_OT_export_usdz,
     ASSETLINTER_OT_open_window,
     ASSETLINTER_OT_open_qt_sheet,
 )

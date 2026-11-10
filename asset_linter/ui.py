@@ -3,7 +3,7 @@ from bpy.types import Panel, UIList
 
 from . import conventions as cv
 from . import navigation, qt_sheet, rules
-from .properties import ROLE_LABELS
+from .properties import ROLE_LABELS, STAGE_ITEMS
 
 # Regions wider than this (in pixels) get the extra Info column.
 WIDE_REGION = 900
@@ -59,16 +59,29 @@ class ASSETLINTER_UL_sheet(UIList):
         return flags, []
 
 
-def _summary(layout, state, s):
-    counts = {kind: [0, 0, 0] for kind in ('OBJECT', 'MATERIAL', 'TEXTURE')}
-    for item in state.items:
-        status = rules.evaluate(item, s, False).status
-        counts[item.kind][(cv.OK, cv.WARNING, cv.ERROR).index(status)] += 1
-    col = layout.column(align=True)
-    for kind, icon, label in (('OBJECT', 'OBJECT_DATA', "Objects"), ('MATERIAL', 'MATERIAL', "Materials"),
-                              ('TEXTURE', 'IMAGE_DATA', "Textures")):
-        ok, warning, error = counts[kind]
-        col.label(text=f"{label}: {ok + warning + error}   errors {error} · warnings {warning}", icon=icon)
+def _stage_icon(errors, warnings):
+    return 'CANCEL' if errors else 'ERROR' if warnings else 'CHECKMARK'
+
+
+def _steps(layout, state, s):
+    """1 Objects → 2 Materials → 3 Export tabs with their status, plus a button to the next step."""
+    counts = rules.stage_counts(state, s)
+    row = layout.row(align=True)
+    for number, (key, label, *_) in enumerate(STAGE_ITEMS, 1):
+        errors, warnings = counts[key]
+        row.prop_enum(state, "stage", key, text=f"{number} {label}", icon=_stage_icon(errors, warnings))
+
+    errors, warnings = counts[state.stage]
+    keys = [key for key, *_ in STAGE_ITEMS]
+    index = keys.index(state.stage)
+    row = layout.row(align=True)
+    if errors or warnings:
+        row.label(text=f"{errors} errors · {warnings} warnings")
+    else:
+        row.label(text="All clear", icon='CHECKMARK')
+    if index + 1 < len(keys) and not errors:
+        following = STAGE_ITEMS[index + 1]
+        row.prop_enum(state, "stage", following[0], text=f"Next: {following[1]}", icon='FORWARD')
 
 
 def _details(layout, state, s):
@@ -88,20 +101,25 @@ def _details(layout, state, s):
     if item.kind == 'OBJECT':
         kind = "Skinned Mesh" if rules.is_skinned(target) else target.type.title()
         col.label(text=f"Type: {kind}")
-    elif item.kind == 'MATERIAL':
+    elif item.kind in {'MATERIAL', 'FLATTEN'}:
         col.label(text=f"Used by: {item.used_in or '-'}")
     else:
         col.prop(item, "role")
         col.label(text=f"Used in: {item.used_in}")
 
-    rule = rules.rule_for(item, s)
-    expected = f"{rule.prefix}<{cv.CASE_LABELS[rule.case]}>{rule.suffix}"
-    col.label(text=f"Expected: {expected}", icon='INFO')
+    if item.kind == 'FLATTEN':
+        col.label(text="Expected: image textures straight into the Principled BSDF", icon='INFO')
+    else:
+        rule = rules.rule_for(item, s)
+        expected = f"{rule.prefix}<{cv.CASE_LABELS[rule.case]}>{rule.suffix}"
+        col.label(text=f"Expected: {expected}", icon='INFO')
 
     if evaluation.issues:
         col = box.column(align=True)
         for severity, message in evaluation.issues:
             col.label(text=message, icon=rules.STATUS_ICONS[severity])
+    elif item.kind == 'FLATTEN':
+        box.label(text="Flat: exports as shown", icon='CHECKMARK')
     else:
         box.label(text="Follows the convention", icon='CHECKMARK')
 
@@ -141,12 +159,10 @@ class _MainPanel(_LinterPanel):
             layout.label(text="Press Scan to build the sheet")
             return
 
-        _summary(layout, state, s)
+        _steps(layout, state, s)
 
         row = layout.row(align=True)
-        row.prop(state, "filter_kind", expand=True, icon_only=True)
-        row.separator()
-        row.prop(state, "issues_only", text="", icon='FILTER')
+        row.prop(state, "issues_only", icon='FILTER')
 
         header = layout.row()
         name, issue, suggestion, info = _sheet_columns(header, _is_wide(context))
@@ -171,8 +187,11 @@ class _MainPanel(_LinterPanel):
         row.prop(state, "open_shader_editor", toggle=True)
 
         _details(layout, state, s)
-        layout.operator("asset_linter.apply_suggestion", text="Apply All Visible Suggestions",
-                        icon='FILE_REFRESH').mode = 'VISIBLE'
+        if state.stage == 'EXPORT':
+            layout.operator("asset_linter.export_usdz", icon='EXPORT')
+        else:
+            layout.operator("asset_linter.apply_suggestion", text="Apply All Visible Suggestions",
+                            icon='FILE_REFRESH').mode = 'VISIBLE'
 
 
 class _ConventionPanel(_LinterPanel):

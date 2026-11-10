@@ -31,14 +31,22 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
 
 3D View 또는 Shader Editor 사이드바(N) → **Asset Linter** 탭
 
-1. **Scope**(Selected / Scene / File)를 고르고 **Scan** → 시트가 만들어집니다.
+1. **Scope**(Selected / Scene / File)를 고르고 **Scan** → 시트가 만들어집니다. 검사는 세 단계로 나뉘고, 시트는 한 번에 한 단계만 보여 줍니다. Scan을 누르면 오류가 남은 첫 단계가 열립니다.
+
+   | 단계 | 검사 | 시트에 보이는 항목 |
+   |---|---|---|
+   | **1 Objects** | 오브젝트 이름 | 오브젝트 |
+   | **2 Materials** | 머티리얼·텍스처 이름 | 머티리얼, 텍스처 |
+   | **3 Export** | USDZ로 내보내기 전 **Flatten** 여부 | 머티리얼 |
+
+   단계 탭의 아이콘이 상태(오류 / 경고 / 통과)를 보여 주고, 현재 단계에 오류가 없으면 **Next:** 버튼으로 다음 단계로 넘어갑니다.
 2. 시트: `이름 | 첫 번째 문제 | 제안 이름`. 이름은 시트에서 바로 수정할 수 있고, 상태는 입력하는 즉시 다시 검사됩니다.
 3. 항목을 클릭하거나 ◀ ▶ / **Next Issue**로 이동하면:
    - 오브젝트 → 선택 후 View Selected
    - 머티리얼 → 사용하는 오브젝트를 선택해 View Selected, 해당 슬롯 활성화, Shader Editor에 노드 트리 표시 (Shader Editor가 없으면 3D View를 분할해 엽니다)
    - 텍스처 → 위와 같고, Image Texture 노드를 선택해 화면 중앙에 맞춥니다.
 4. 하단 상세 박스에서 문제 목록과 기대 형식(`T_<PascalCase>_N`)을 확인하고 **Apply**로 제안 이름을 적용합니다. **Apply All Visible Suggestions**는 현재 필터에 보이는 항목을 한 번에 바꿉니다 (Ctrl+Z로 되돌릴 수 있음).
-5. 필터: 종류(전체/오브젝트/머티리얼/텍스처), Issues Only, 리스트 이름 검색.
+5. 필터: 단계 탭, Issues Only, 리스트 이름 검색.
 6. **별도 창:** Scan 옆 창 아이콘을 누르면 시트가 크기를 바꿀 수 있는 별도 창(Properties 편집기의 Scene 탭)에 열립니다. 창이 넓으면 Info 열(타입·`ifc_class`·텍스처 용도)이 추가됩니다. 이 창에서 항목을 클릭해도 View Selected와 Shader Editor 표시는 메인 창에서 일어납니다.
 7. **Objects CSV:** 범위 안 오브젝트를 계층 순서대로 내보냅니다. 열은 이름, Blender 타입, `ifc_class`·`ifc_type`·`ifc_guid`·`device_id`, 부모, 소속 Building·Storey·Space, 계층 경로, 월드 위치·크기(m), 머티리얼, Collection, 숨김 여부이고, 그 밖의 커스텀 프로퍼티는 열로 추가됩니다. **Sheet CSV**는 린트 결과(문제·제안 이름)를 내보냅니다.
 
@@ -55,6 +63,21 @@ PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 �
 [QDarkStyleSheet](https://github.com/ColinDuquesnoy/QDarkStyleSheet)(MIT)가 설치되어 있으면 시트 창에 다크 테마가 적용되고, 없으면 Blender 테마 색만 씁니다.
 
 `examples/open_with_linter.py`로 열면 `.qtlibs`가 자동으로 경로에 추가됩니다. Blender 5.1 / macOS(Apple Silicon)에서 확인했고, blender-qt 0.4.2의 macOS 창 붙이기 버그와 Qt 6.12의 정렬·필터 프록시 크래시는 `asset_linter/qt_sheet.py`, `qt_sheet_ui.py`에서 우회합니다.
+
+## Flatten 검사와 USDZ 내보내기 (3단계)
+
+Blender의 USD 내보내기는 Principled BSDF 입력마다 Image Texture만 따라갑니다. 그 사이의 다른 노드는 **경고 없이 건너뛰고 원본 이미지(또는 기본값)를 씁니다**. 그래서 Hue/Saturation/Value 같은 색 조정은 USDZ에서 사라집니다. 3단계는 이런 머티리얼을 내보내기 전에 찾아냅니다. 아래 규칙은 Blender 5.1의 내보내기 결과를 USD로 다시 읽어 확인한 것입니다.
+
+| 판정 | 노드 구성 |
+|---|---|
+| 통과 (Flat) | Image Texture → BSDF 입력. Reroute, Normal Map(Normal), Separate Color RGB(채널), Mapping·UV Map(텍스처 좌표) 경유 |
+| 오류 | 그 밖의 노드 경유 (Hue/Sat/Val, Bright/Contrast, Gamma, Invert, RGB Curves, Color Ramp, Mix, Math …), 노드 그룹, 절차적 텍스처, 버텍스 컬러: **내보내지지 않음** |
+| 오류 | Bump: 높이 텍스처가 노멀 맵 자리에 그대로 들어감 |
+| 경고 | Principled가 아닌 BSDF·Mix Shader(근사치로 변환), 내보내지 않는 입력(Subsurface 등), Displacement |
+
+내보내지는 입력: Base Color, Roughness, Metallic, Normal, Alpha, IOR, Coat Weight, Coat Roughness, Specular IOR Level, Emission Color(Emission Strength가 0보다 클 때).
+
+항목을 고르면 Shader Editor에서 문제가 된 노드를 선택해 보여 줍니다. 3단계 아래 **Export USDZ**는 다시 스캔한 뒤 세 단계 중 하나라도 오류가 있으면 내보내지 않습니다. 파일 브라우저에서 **Export Anyway**를 켜면 그래도 내보냅니다. Scope가 Selected면 선택한 오브젝트만 내보냅니다.
 
 ## 컨벤션 (Naming Convention 하위 패널)
 

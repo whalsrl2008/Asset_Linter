@@ -9,8 +9,9 @@ from .properties import SCOPE_ITEMS
 
 COLUMNS = ("Type", "Name", "Status", "Issue", "Suggestion", "Info")
 COL_NAME, COL_STATUS, COL_SUGGESTION = 1, 2, 4
-KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture"}
-KIND_FILTERS = (("All", 'ALL'), ("Objects", 'OBJECT'), ("Materials", 'MATERIAL'), ("Textures", 'TEXTURE'))
+KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Flatten"}
+KIND_FILTERS = (("All", 'ALL'), ("Objects", 'OBJECT'), ("Materials", 'MATERIAL'), ("Textures", 'TEXTURE'),
+                ("Flatten (export)", 'FLATTEN'))
 STATUS_LABELS = {cv.OK: "OK", cv.WARNING: "Warning", cv.ERROR: "Error"}
 STATUS_RANK = {cv.ERROR: 0, cv.WARNING: 1, cv.OK: 2}
 STATUS_COLORS = {

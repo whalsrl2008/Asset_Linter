@@ -148,12 +148,14 @@ def scan(context, state):
         item.kind = 'OBJECT'
         item.obj = obj
         item.used_in = obj.type.title()
+    users = {material.name: ", ".join(o.name for o in objects
+                                      if any(slot.material == material for slot in o.material_slots))
+             for material in materials}
     for material in materials:
         item = state.items.add()
         item.kind = 'MATERIAL'
         item.mat = material
-        item.used_in = ", ".join(o.name for o in objects
-                                 if any(slot.material == material for slot in o.material_slots))
+        item.used_in = users[material.name]
     for texture in textures:
         item = state.items.add()
         item.kind = 'TEXTURE'
@@ -162,4 +164,10 @@ def scan(context, state):
         item.node_name = texture["node"]
         item.role = texture["role"]
         item.used_in = ", ".join(texture["used_in"])
+    # Step 3: the same materials again, checked for export readiness instead of naming.
+    for material in materials:
+        item = state.items.add()
+        item.kind = 'FLATTEN'
+        item.mat = material
+        item.used_in = users[material.name]
     return len(objects), len(materials), len(textures)

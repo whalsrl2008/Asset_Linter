@@ -99,14 +99,25 @@ def test_blender():
     dump(state, s, "before")
     kinds = [i.kind for i in state.items]
     assert kinds.count('OBJECT') == 5 and kinds.count('MATERIAL') == 2 and kinds.count('TEXTURE') == 3
+    assert kinds.count('FLATTEN') == 2
     roles = {i.image.name: i.role for i in state.items if i.kind == 'TEXTURE'}
     assert roles == {"wood_diff_4k.png": 'BASE_COLOR', "wood nor": 'NORMAL', "WoodMask": 'PACKED'}, roles
 
+    # Scan opens the first step with errors; the sheet only shows that step's items.
+    assert state.stage == 'OBJECTS'
+    assert {state.items[i].kind for i in rules.visible_indices(state, s)} == {'OBJECT'}
     state.issues_only = True
     assert bpy.ops.asset_linter.step(direction='NEXT') == {'FINISHED'}
+    assert state.items[state.active_index].kind == 'OBJECT'
     assert rules.evaluate(state.items[state.active_index], s).status != cv.OK
 
-    assert bpy.ops.asset_linter.apply_suggestion('EXEC_DEFAULT', mode='VISIBLE') == {'FINISHED'}
+    for stage in ('OBJECTS', 'MATERIALS'):
+        state.stage = stage
+        assert state.items[state.active_index].kind in {'OBJECT'} if stage == 'OBJECTS' else {'MATERIAL', 'TEXTURE'}
+        assert bpy.ops.asset_linter.apply_suggestion('EXEC_DEFAULT', mode='VISIBLE') == {'FINISHED'}
+        assert rules.stage_counts(state, s)[stage][0] == 0, stage
+    # Both materials are flat (direct image, Normal Map, Separate Color), so step 3 passes too.
+    assert rules.stage_counts(state, s)['EXPORT'] == (0, 0)
     state.issues_only = False
     dump(state, s, "after apply all")
     remaining = [i.target.name for i in state.items if rules.evaluate(i, s).status != cv.OK]
@@ -173,9 +184,115 @@ def test_export_objects():
     assert row["vendor"] == "Aqara" and "config" not in row
 
 
+def _flatten_scene():
+    """One cube per shader setup; returns {name: material}."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    image = bpy.data.images.new("T_Flat_D", 8, 8)
+    image.filepath_raw = os.path.join(bpy.app.tempdir, "T_Flat_D.png")
+    image.file_format = 'PNG'
+    image.save()
+    materials = {}
+
+    def material(name):
+        mat = bpy.data.materials.new("M_" + name)
+        if bpy.app.version < (5, 0, 0):
+            mat.use_nodes = True
+        obj = bpy.data.objects.new("SM_" + name, bpy.data.meshes.new("SM_" + name))
+        bpy.context.scene.collection.objects.link(obj)
+        obj.data.materials.append(mat)
+        materials[name] = mat
+        tree = mat.node_tree
+        tex = tree.nodes.new("ShaderNodeTexImage")
+        tex.image = image
+        return tree, tex, tree.nodes["Principled BSDF"]
+
+    def between(name, node_type, output=0, setup=None):
+        tree, tex, bsdf = material(name)
+        node = tree.nodes.new(node_type)
+        if setup:
+            setup(node)
+        tree.links.new(tex.outputs["Color"], node.inputs[0])
+        tree.links.new(node.outputs[output], bsdf.inputs["Base Color"])
+        return node
+
+    tree, tex, bsdf = material("Direct")
+    tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    mapping = tree.nodes.new("ShaderNodeMapping")
+    tree.links.new(tree.nodes.new("ShaderNodeUVMap").outputs[0], mapping.inputs["Vector"])
+    tree.links.new(mapping.outputs[0], tex.inputs["Vector"])
+
+    between("HueSat", "ShaderNodeHueSaturation", setup=lambda n: setattr(n, "name", "HSV"))
+    tree, tex, bsdf = material("TwoAdjust")
+    hsv = tree.nodes.new("ShaderNodeHueSaturation")
+    bright = tree.nodes.new("ShaderNodeBrightContrast")
+    tree.links.new(tex.outputs["Color"], hsv.inputs["Color"])
+    tree.links.new(hsv.outputs[0], bright.inputs["Color"])
+    tree.links.new(bright.outputs[0], bsdf.inputs["Base Color"])
+
+    tree, tex, bsdf = material("Bump")
+    bump = tree.nodes.new("ShaderNodeBump")
+    tree.links.new(tex.outputs["Color"], bump.inputs["Height"])
+    tree.links.new(bump.outputs[0], bsdf.inputs["Normal"])
+
+    tree, tex, bsdf = material("Packed")
+    separate = tree.nodes.new("ShaderNodeSeparateColor")
+    tree.links.new(tex.outputs["Color"], separate.inputs[0])
+    tree.links.new(separate.outputs[1], bsdf.inputs["Roughness"])
+
+    tree, tex, bsdf = material("Noise")
+    tree.links.new(tree.nodes.new("ShaderNodeTexNoise").outputs["Color"], bsdf.inputs["Base Color"])
+
+    tree, tex, bsdf = material("Subsurface")
+    tree.links.new(tex.outputs["Color"], bsdf.inputs["Subsurface Radius"])
+
+    tree, tex, bsdf = material("Diffuse")
+    diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
+    tree.links.new(tex.outputs["Color"], diffuse.inputs["Color"])
+    tree.links.new(diffuse.outputs[0], tree.nodes["Material Output"].inputs["Surface"])
+    return materials
+
+
+def test_flatten():
+    from asset_linter import flatten
+
+    materials = _flatten_scene()
+
+    def messages(name):
+        return [(i.severity, i.message) for i in flatten.check(materials[name])]
+
+    assert messages("Direct") == [], messages("Direct")
+    assert messages("Packed") == [], messages("Packed")
+    assert messages("HueSat") == [(cv.ERROR, "Base Color: Hue/Saturation/Value not exported")], messages("HueSat")
+    assert messages("TwoAdjust") == [
+        (cv.ERROR, "Base Color: Brightness/Contrast, Hue/Saturation/Value not exported")], messages("TwoAdjust")
+    assert messages("Bump") == [(cv.ERROR, "Normal: Bump height is exported as a normal map")]
+    assert messages("Noise") == [(cv.ERROR, "Base Color: Noise Texture not exported")], messages("Noise")
+    assert messages("Subsurface") == [(cv.WARNING, "Subsurface Radius: input is not exported")]
+    assert [s for s, _ in messages("Diffuse")] == [cv.WARNING], messages("Diffuse")
+    assert flatten.check(materials["HueSat"])[0].node_name == "HSV"
+
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    flat = {i.target.name: rules.evaluate(i, s).status for i in state.items if i.kind == 'FLATTEN'}
+    assert flat["M_Direct"] == cv.OK and flat["M_HueSat"] == cv.ERROR, flat
+    assert state.stage == 'EXPORT'  # names are all fine, so the sheet opens on step 3
+    assert {state.items[i].kind for i in rules.visible_indices(state, s)} == {'FLATTEN'}
+
+    path = os.path.join(bpy.app.tempdir, "flatten.usdz")
+    try:
+        bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path)
+        raise AssertionError("export should be refused while materials are not flat")
+    except RuntimeError as error:  # an ERROR report raises in scripts
+        assert "Fix the errors first (Export)" in str(error), error
+    assert not os.path.exists(path)
+    assert bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path, export_anyway=True) == {'FINISHED'}
+    assert os.path.getsize(path) > 0
+
+
 asset_linter.register()
 failed = False
-for test in (test_conventions, test_blender, test_export_objects):
+for test in (test_conventions, test_blender, test_export_objects, test_flatten):
     try:
         test()
         print(f"PASS {test.__name__}")

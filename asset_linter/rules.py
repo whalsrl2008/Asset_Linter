@@ -5,7 +5,8 @@ from typing import NamedTuple
 import bpy
 
 from . import conventions as cv
-from .properties import ROLE_LABELS
+from . import flatten
+from .properties import ROLE_LABELS, STAGE_ITEMS, STAGE_KINDS
 
 # Trailing words in texture names that the usage suffix replaces (wood_diff_4k -> T_Wood_D).
 TEXTURE_WORDS = {
@@ -135,6 +136,9 @@ def evaluate(item, s, with_suggestion=True):
     target = item.target
     if target is None:
         return Evaluation(cv.ERROR, [(cv.ERROR, "Data-block was removed, scan again")], "")
+    if item.kind == 'FLATTEN':
+        issues = [(issue.severity, issue.message) for issue in flatten.check(target)]
+        return Evaluation(cv.status_of(issues), issues, "")
     rule = rule_for(item, s)
     issues = cv.check(target.name, rule, general(s), strip_extension=item.kind == 'TEXTURE')
     suggestion = ""
@@ -157,11 +161,23 @@ def info_text(item):
     return item.used_in
 
 
+def stage_counts(state, s):
+    """{stage: (errors, warnings)} over the whole sheet."""
+    kind_stage = {kind: stage for stage, kinds in STAGE_KINDS.items() for kind in kinds}
+    counts = {stage: [0, 0] for stage, *_ in STAGE_ITEMS}
+    for item in state.items:
+        status = evaluate(item, s, False).status
+        if status != cv.OK:
+            counts[kind_stage[item.kind]][0 if status == cv.ERROR else 1] += 1
+    return {stage: tuple(c) for stage, c in counts.items()}
+
+
 def visible_indices(state, s, name_filter=""):
     name_filter = name_filter.lower().strip("*")
+    kinds = STAGE_KINDS[state.stage]
     result = []
     for index, item in enumerate(state.items):
-        if state.filter_kind != 'ALL' and item.kind != state.filter_kind:
+        if item.kind not in kinds:
             continue
         target = item.target
         if name_filter and (target is None or name_filter not in target.name.lower()):
@@ -181,6 +197,8 @@ def kind_icon(item):
         return 'MATERIAL'
     if item.kind == 'TEXTURE':
         return 'IMAGE_DATA'
+    if item.kind == 'FLATTEN':
+        return 'NODETREE'
     if _valid_icons is None:
         _valid_icons = set(bpy.types.UILayout.bl_rna.functions["label"].parameters["icon"].enum_items.keys())
     icon = f"OUTLINER_OB_{item.obj.type}" if item.obj else ""
