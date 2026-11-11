@@ -8,8 +8,8 @@
 
 | 플랫폼 | 패키지 | 비고 |
 |---|---|---|
-| Windows (x64) | `dist/asset_linter-0.2.1-windows_x64.zip` | Windows 11 + Blender 5.1 / 5.0에서 확인 |
-| macOS (Apple Silicon) | `dist/asset_linter-0.2.1-macos_arm64.zip` | macOS 14 이상 |
+| Windows (x64) | `dist/asset_linter-0.3.0-windows_x64.zip` | Windows 11 + Blender 5.1 / 5.0에서 확인 |
+| macOS (Apple Silicon) | `dist/asset_linter-0.3.0-macos_arm64.zip` | macOS 14 이상 |
 
 패키지 다시 만들기 (`asset_linter/wheels`의 wheel을 플랫폼별로 나눠 담음):
 
@@ -47,12 +47,17 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
    - 텍스처 → 위와 같고, Image Texture 노드를 선택해 화면 중앙에 맞춥니다.
 4. 하단 상세 박스에서 문제 목록과 기대 형식(`T_<PascalCase>_N`)을 확인하고 **Apply**로 제안 이름을 적용합니다. **Apply All Visible Suggestions**는 현재 필터에 보이는 항목을 한 번에 바꿉니다 (Ctrl+Z로 되돌릴 수 있음).
 5. 필터: 단계 탭, Issues Only, 리스트 이름 검색.
+   - **Isolate:** 켜면 선택한 항목만 원래대로 보이고, 나머지 오브젝트는 반투명 고스트로 그려집니다(Material Preview 기준). 오른쪽 **Ghost** 슬라이더로 고스트의 불투명도를 조절합니다.
+     - 오브젝트 항목이면 그 오브젝트만 원래대로 보입니다.
+     - 머티리얼·텍스처·Flatten 항목이면 그 머티리얼이 칠해진 면만 원래대로 보입니다. 같은 오브젝트의 다른 머티리얼도 고스트가 됩니다.
+
+     메시와 머티리얼은 건드리지 않습니다. 다른 오브젝트의 슬롯 연결을 잠시 Object로 바꿔 고스트 머티리얼을 끼울 뿐입니다. 끄면 원래대로 돌아오고, 저장할 때는 잠시 원래대로 되돌린 상태로 저장했다가 다시 켭니다. Scan과 내보내기(USDZ, Objects CSV)도 원래 머티리얼을 기준으로 동작하며, 파일을 열면 Isolate는 꺼진 상태로 시작합니다.
 6. **별도 창:** Scan 옆 창 아이콘을 누르면 시트가 크기를 바꿀 수 있는 별도 창(Properties 편집기의 Scene 탭)에 열립니다. 창이 넓으면 Info 열(타입·`ifc_class`·텍스처 용도)이 추가됩니다. 이 창에서 항목을 클릭해도 View Selected와 Shader Editor 표시는 메인 창에서 일어납니다.
 7. **Objects CSV:** 범위 안 오브젝트를 계층 순서대로 내보냅니다. 열은 이름, Blender 타입, `ifc_class`·`ifc_type`·`ifc_guid`·`device_id`, 부모, 소속 Building·Storey·Space, 계층 경로, 월드 위치·크기(m), 머티리얼, Collection, 숨김 여부이고, 그 밖의 커스텀 프로퍼티는 열로 추가됩니다. **Sheet CSV**는 린트 결과(문제·제안 이름)를 내보냅니다.
 
 ## Qt 시트 창 (프로토타입)
 
-PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 있으면 Scan 옆에 **Qt** 버튼이 생깁니다. 누르면 Blender 위에 붙어 있는 별도 Qt 창이 열립니다. 이 창에서는 열 정렬(기본: 오류 먼저), 열 너비 조절, 문제 필터, 이름 검색, 여러 행 선택 후 일괄 적용, 이름 셀 더블클릭 편집을 할 수 있습니다. 행을 선택하면 메인 창에서 View Selected와 Shader Editor 표시가 일어납니다.
+PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 있으면 Scan 옆에 **Qt** 버튼이 생깁니다. 누르면 Blender 위에 붙어 있는 별도 Qt 창이 열립니다. 이 창에서는 열 정렬(기본: 오류 먼저), 열 너비 조절, 문제 필터, 이름 검색, 여러 행 선택 후 일괄 적용, 이름 셀 더블클릭 편집을 할 수 있습니다. 행을 선택하면 메인 창에서 View Selected와 Shader Editor 표시가 일어납니다. 툴바의 **Isolate** 체크박스와 슬라이더는 패널의 Isolate와 같은 설정입니다.
 
 패널과 같은 **1 Objects → 2 Materials → 3 Export** 단계 탭이 있고, 패널과 서로 동기화됩니다. 단계를 통과하면 **Next** 버튼이 나오고, 3단계에서는 아래 버튼이 **Export USDZ…**로 바뀝니다.
 
@@ -75,13 +80,26 @@ Blender의 USD 내보내기는 Principled BSDF 입력마다 Image Texture만 따
 | 판정 | 노드 구성 |
 |---|---|
 | 통과 (Flat) | Image Texture → BSDF 입력. Reroute, Normal Map(Normal), Separate Color RGB(채널), Mapping·UV Map(텍스처 좌표) 경유 |
-| 오류 | 그 밖의 노드 경유 (Hue/Sat/Val, Bright/Contrast, Gamma, Invert, RGB Curves, Color Ramp, Mix, Math …), 노드 그룹, 절차적 텍스처, 버텍스 컬러: **내보내지지 않음** |
-| 오류 | Bump: 높이 텍스처가 노멀 맵 자리에 그대로 들어감 |
+| 경고: **내보낼 때 구움** | UV로 읽는 텍스처(이미지, UV 좌표의 절차적 텍스처)에 아래 노드만 거친 경우: Hue/Sat/Val, Bright/Contrast, Gamma, Invert, RGB Curves, Color Ramp, RGB to BW, Map Range, Math, Clamp, Float Curve, Mix(고정 색 또는 같은 UV의 다른 텍스처와 섞기), Separate/Combine Color, RGB/Value |
+| 경고: **부정확하게 나감** | Generated·Object 좌표의 절차적 텍스처(Vector가 비어 있으면 Generated): 오브젝트 UV 굽기가 필요함 (아직 지원 안 함) |
+| 경고: **부정확하게 나감** | 형태·시점·조명에 따라 정해지는 입력(Geometry, Ambient Occlusion, Fresnel, Layer Weight, Light Path, Object Info, Color Attribute 등), Shader to RGB, 노드 그룹, 서로 다른 UV·Mapping의 텍스처를 섞은 경우 |
+| 경고: **부정확하게 나감** | Bump: 높이 텍스처가 노멀 맵 자리에 그대로 들어감 |
 | 경고 | Principled가 아닌 BSDF·Mix Shader(근사치로 변환), 내보내지 않는 입력(Subsurface 등), Displacement |
+
+3단계에는 오류가 없습니다. 위 경우 모두 내보낼 수는 있고, 결과가 Blender에서 보는 것과 다를 수 있을 뿐입니다. 시트 메시지로 구분합니다. "baked into a texture on export"는 구워져서 정확히 나오는 경우이고, "dropped on export (이유)"는 부정확하게 나오는 경우입니다.
+
+### 내보낼 때 굽기
+
+**Export USDZ**는 "내보낼 때 구움"으로 판정된 입력을 Cycles로 굽습니다.
+
+- **굽는 방법:** 0~1 UV를 가진 평면에서 노드 체인을 계산합니다. 해상도는 원본 이미지와 같고, 절차적 텍스처만 있으면 2K입니다. 원본과의 차이는 0/255에서 1/255 사이입니다.
+- **연결:** 머티리얼 사본에서 구운 이미지를 같은 입력에 연결하고, 원래 Mapping을 그대로 다시 연결합니다. Normal Map이나 Separate Color 앞에서 구운 경우에는 그 노드를 그대로 둡니다.
+- **이미지 이름:** 텍스처 컨벤션을 따릅니다(예: `M_Wood` → `T_Wood_D`). 같은 이름이 이미 있으면 `_01`을 붙입니다.
+- **원본 보존:** 구운 이미지는 **USDZ 안에만** 들어갑니다. 내보내기가 끝나면 사본 머티리얼, 구운 이미지, 굽기용 평면, 임시 PNG를 모두 지우고 원래 머티리얼로 되돌립니다. `.blend`는 바뀌지 않습니다.
 
 내보내지는 입력: Base Color, Roughness, Metallic, Normal, Alpha, IOR, Coat Weight, Coat Roughness, Specular IOR Level, Emission Color(Emission Strength가 0보다 클 때).
 
-항목을 고르면 Shader Editor에서 문제가 된 노드를 선택해 보여 줍니다. 3단계 아래 **Export USDZ**는 다시 스캔한 뒤 세 단계 중 하나라도 오류가 있으면 내보내지 않습니다. 파일 브라우저에서 **Export Anyway**를 켜면 그래도 내보냅니다. Scope가 Selected면 선택한 오브젝트만 내보냅니다.
+항목을 고르면 Shader Editor에서 문제가 된 노드를 선택해 보여 줍니다. 3단계 아래 **Export USDZ**는 다시 스캔한 뒤 1·2단계(이름)에 오류가 남아 있으면 내보내지 않습니다. 파일 브라우저에서 **Export Anyway**를 켜면 그래도 내보냅니다. Scope가 Selected면 선택한 오브젝트만 내보냅니다.
 
 ## 컨벤션 (Naming Convention 하위 패널)
 

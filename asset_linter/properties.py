@@ -2,6 +2,7 @@ import bpy
 from bpy.props import (
     BoolProperty,
     CollectionProperty,
+    FloatProperty,
     EnumProperty,
     IntProperty,
     PointerProperty,
@@ -9,7 +10,7 @@ from bpy.props import (
 )
 from bpy.types import PropertyGroup
 
-from . import conventions, navigation
+from . import conventions, isolate, navigation
 
 KIND_ITEMS = [
     ('OBJECT', "Objects", "Object names", 'OBJECT_DATA', 1),
@@ -117,6 +118,8 @@ class ASSETLINTER_Item(PropertyGroup):
 
 
 def _on_active_index(self, context):
+    if self.isolate:
+        isolate.apply(context, self)
     if navigation.suppress_focus or not self.auto_focus:
         return
     if 0 <= self.active_index < len(self.items):
@@ -137,6 +140,14 @@ def _on_stage(self, context):
             navigation.suppress_focus = False
 
 
+def _on_isolate(self, context):
+    isolate.refresh(context, self)
+
+
+def _on_ghost_alpha(self, context):
+    isolate.set_alpha(self.ghost_alpha)
+
+
 class ASSETLINTER_State(PropertyGroup):
     items: CollectionProperty(type=ASSETLINTER_Item)
     active_index: IntProperty(update=_on_active_index)
@@ -147,6 +158,12 @@ class ASSETLINTER_State(PropertyGroup):
                              description="Frame the item in the 3D View / Shader Editor when it is selected in the sheet")
     open_shader_editor: BoolProperty(name="Open Shader Editor", default=True,
                                      description="Split the 3D View to show a Shader Editor when none is open")
+    isolate: BoolProperty(name="Isolate", default=False, update=_on_isolate,
+                          description="Show the active item as usual and everything else as a translucent ghost "
+                                      "(Material Preview). Undone before saving and when turned off")
+    ghost_alpha: FloatProperty(name="Ghost", default=0.15, min=0.0, max=1.0, subtype='FACTOR',
+                               update=_on_ghost_alpha,
+                               description="Opacity of the other objects while isolating")
 
 
 classes = (

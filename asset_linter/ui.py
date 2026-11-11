@@ -185,6 +185,11 @@ class _MainPanel(_LinterPanel):
         row = layout.row(align=True)
         row.prop(state, "auto_focus", toggle=True)
         row.prop(state, "open_shader_editor", toggle=True)
+        row = layout.row(align=True)
+        row.prop(state, "isolate", toggle=True, icon='GHOST_ENABLED')
+        sub = row.row(align=True)
+        sub.active = state.isolate
+        sub.prop(state, "ghost_alpha", slider=True)
 
         _details(layout, state, s)
         if state.stage == 'EXPORT':

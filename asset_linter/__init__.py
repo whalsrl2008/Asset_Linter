@@ -1,6 +1,6 @@
-from . import operators, properties, qt_sheet, ui
+from . import isolate, operators, properties, qt_sheet, ui
 
-_modules = (properties, operators, ui)
+_modules = (properties, operators, ui, isolate)
 
 
 def register():

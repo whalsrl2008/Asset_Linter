@@ -7,7 +7,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import inventory, navigation, rules, scanner
+from . import bake, inventory, isolate, navigation, rules, scanner
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
@@ -230,7 +230,8 @@ class ASSETLINTER_OT_export_csv(Operator, ExportHelper):
 class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
     bl_idname = "asset_linter.export_usdz"
     bl_label = "Export USDZ"
-    bl_description = ("Scan again, then export to USDZ. Refuses while any step has errors, "
+    bl_description = ("Scan again, then export to USDZ. Color adjustments that can be baked are baked into "
+                      "textures inside the USDZ only. Refuses while object or material names have errors, "
                       "unless 'Export Anyway' is checked")
 
     filename_ext = ".usdz"
@@ -261,9 +262,17 @@ class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
             open_first_failing_stage(state, s)
             self.report({'ERROR'}, f"Fix the errors first ({', '.join(failing)}) or check 'Export Anyway'")
             return {'CANCELLED'}
-        result = bpy.ops.wm.usd_export(filepath=self.filepath, selected_objects_only=state.scope == 'SELECTED')
+        selected_only = state.scope == 'SELECTED'
+        objects = scanner.scope_objects(context, 'SELECTED' if selected_only else 'SCENE')
+        try:
+            with isolate.suspended(context), bake.BakedExport(context, objects) as baked:
+                result = bpy.ops.wm.usd_export(filepath=self.filepath, selected_objects_only=selected_only)
+        except RuntimeError as error:
+            self.report({'ERROR'}, f"Export failed: {error}")
+            return {'CANCELLED'}
         if 'FINISHED' in result:
-            self.report({'INFO'}, f"Exported {self.filepath}")
+            note = f" (baked {baked.count} texture(s))" if baked.count else ""
+            self.report({'INFO'}, f"Exported {self.filepath}{note}")
         return result
 
 
@@ -312,7 +321,8 @@ class ASSETLINTER_OT_export_objects(Operator, ExportHelper):
 
     def execute(self, context):
         objects = scanner.scope_objects(context, self.scope)
-        count = inventory.write_csv(self.filepath, objects, self.include_custom)
+        with isolate.suspended(context):
+            count = inventory.write_csv(self.filepath, objects, self.include_custom)
         self.report({'INFO'}, f"Exported {count} objects")
         return {'FINISHED'}
 

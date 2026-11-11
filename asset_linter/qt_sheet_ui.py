@@ -232,6 +232,14 @@ class SheetWindow(QtWidgets.QWidget):
         self.search.textChanged.connect(lambda text: self.model.set_filter(text=text))
         self.auto_focus = QtWidgets.QCheckBox("Focus on select")
         self.auto_focus.setChecked(True)
+        self.isolate = QtWidgets.QCheckBox("Isolate")
+        self.isolate.setToolTip("Show the selected item as usual and everything else as a translucent ghost")
+        self.isolate.toggled.connect(self.set_isolate)
+        self.ghost_alpha = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.ghost_alpha.setRange(0, 100)
+        self.ghost_alpha.setFixedWidth(90)
+        self.ghost_alpha.setToolTip("Ghost opacity")
+        self.ghost_alpha.valueChanged.connect(self.set_ghost_alpha)
 
         toolbar = QtWidgets.QHBoxLayout()
         for widget in (self.scope, scan):
@@ -241,6 +249,8 @@ class SheetWindow(QtWidgets.QWidget):
             toolbar.addWidget(widget)
         toolbar.addStretch(1)
         toolbar.addWidget(self.auto_focus)
+        toolbar.addWidget(self.isolate)
+        toolbar.addWidget(self.ghost_alpha)
 
         # Steps, shared with the Blender panel through scene.asset_linter.stage.
         self.step_buttons = {}
@@ -272,7 +282,7 @@ class SheetWindow(QtWidgets.QWidget):
         self.apply_visible_button = QtWidgets.QPushButton("Apply All Visible")
         self.apply_visible_button.clicked.connect(self.apply_visible)
         self.export_button = QtWidgets.QPushButton("Export USDZ…")
-        self.export_button.setToolTip("Scan again and export; refused while any step has errors")
+        self.export_button.setToolTip("Scan again and export; refused while names have errors")
         self.export_button.clicked.connect(self.export_usdz)
 
         self.table = QtWidgets.QTableView()
@@ -359,6 +369,14 @@ class SheetWindow(QtWidgets.QWidget):
         index = self.scope.findData(state.scope)
         if index >= 0:
             self.scope.setCurrentIndex(index)
+        # Mirror the Blender panel's isolate settings without echoing them back.
+        self.isolate.blockSignals(True)
+        self.ghost_alpha.blockSignals(True)
+        self.isolate.setChecked(state.isolate)
+        self.ghost_alpha.setValue(round(state.ghost_alpha * 100))
+        self.isolate.blockSignals(False)
+        self.ghost_alpha.blockSignals(False)
+        self.ghost_alpha.setEnabled(state.isolate)
         self.model.kinds = STAGE_KINDS[state.stage]
         self.model.refresh()
         self._update_steps(state)
@@ -392,8 +410,6 @@ class SheetWindow(QtWidgets.QWidget):
             self.next_step.setText(f"Next: {following[1]}  →")
         if not scanned:
             self.step_hint.setText("")
-        elif errors and following is None:
-            self.step_hint.setText("Export is refused until these are fixed (or 'Export Anyway')")
         elif errors:
             self.step_hint.setText("Fix the errors in this step before moving on")
         elif following is None:
@@ -420,6 +436,14 @@ class SheetWindow(QtWidgets.QWidget):
         index = keys.index(bpy.context.scene.asset_linter.stage)
         if index + 1 < len(keys):
             self.set_stage(keys[index + 1])
+
+    def set_isolate(self, on):
+        with bpy.context.temp_override(**_override()):
+            bpy.context.scene.asset_linter.isolate = on
+        self.ghost_alpha.setEnabled(on)
+
+    def set_ghost_alpha(self, value):
+        bpy.context.scene.asset_linter.ghost_alpha = value / 100
 
     def scan(self):
         scene = bpy.context.scene

@@ -249,6 +249,52 @@ def _flatten_scene():
     diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
     tree.links.new(tex.outputs["Color"], diffuse.inputs["Color"])
     tree.links.new(diffuse.outputs[0], tree.nodes["Material Output"].inputs["Surface"])
+
+    tree, tex, bsdf = material("NoiseUV")  # procedural on UVs, multiplied with the image
+    coords = tree.nodes.new("ShaderNodeTexCoord")
+    noise = tree.nodes.new("ShaderNodeTexNoise")
+    tree.links.new(coords.outputs["UV"], noise.inputs["Vector"])
+    mix = tree.nodes.new("ShaderNodeMix")
+    mix.data_type = 'RGBA'
+    tree.links.new(tex.outputs["Color"], mix.inputs[6])
+    tree.links.new(noise.outputs["Color"], mix.inputs[7])
+    tree.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+
+    tree, tex, bsdf = material("MixGeometry")
+    mix = tree.nodes.new("ShaderNodeMix")
+    mix.data_type = 'RGBA'
+    tree.links.new(tex.outputs["Color"], mix.inputs[6])
+    tree.links.new(tree.nodes.new("ShaderNodeNewGeometry").outputs["Normal"], mix.inputs[7])
+    tree.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+
+    tree, tex, bsdf = material("PackedAdjust")
+    hsv = tree.nodes.new("ShaderNodeHueSaturation")
+    separate = tree.nodes.new("ShaderNodeSeparateColor")
+    separate.name = "Separate"
+    tree.links.new(tex.outputs["Color"], hsv.inputs["Color"])
+    tree.links.new(hsv.outputs[0], separate.inputs[0])
+    tree.links.new(separate.outputs[1], bsdf.inputs["Roughness"])
+
+    tree, tex, bsdf = material("MappedAdjust")
+    mapping = tree.nodes.new("ShaderNodeMapping")
+    mapping.name = "Mapping"
+    tree.links.new(tree.nodes.new("ShaderNodeTexCoord").outputs["UV"], mapping.inputs["Vector"])
+    tree.links.new(mapping.outputs[0], tex.inputs["Vector"])
+    invert = tree.nodes.new("ShaderNodeInvert")
+    tree.links.new(tex.outputs["Color"], invert.inputs["Color"])
+    tree.links.new(invert.outputs[0], bsdf.inputs["Base Color"])
+
+    tree, tex, bsdf = material("TwoMappings")  # second image read through a different Mapping
+    other = tree.nodes.new("ShaderNodeTexImage")
+    other.image = image
+    mapping = tree.nodes.new("ShaderNodeMapping")
+    tree.links.new(tree.nodes.new("ShaderNodeTexCoord").outputs["UV"], mapping.inputs["Vector"])
+    tree.links.new(mapping.outputs[0], other.inputs["Vector"])
+    mix = tree.nodes.new("ShaderNodeMix")
+    mix.data_type = 'RGBA'
+    tree.links.new(tex.outputs["Color"], mix.inputs[6])
+    tree.links.new(other.outputs["Color"], mix.inputs[7])
+    tree.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
     return materials
 
 
@@ -260,13 +306,29 @@ def test_flatten():
     def messages(name):
         return [(i.severity, i.message) for i in flatten.check(materials[name])]
 
+    def plan(name):
+        return flatten.check(materials[name])[0].bake
+
     assert messages("Direct") == [], messages("Direct")
     assert messages("Packed") == [], messages("Packed")
-    assert messages("HueSat") == [(cv.ERROR, "Base Color: Hue/Saturation/Value not exported")], messages("HueSat")
+    # Color adjustments over UV textures: baked on export, so only a warning.
+    assert messages("HueSat") == [(cv.WARNING, "Base Color: Hue/Saturation/Value baked into a texture on export")]
     assert messages("TwoAdjust") == [
-        (cv.ERROR, "Base Color: Brightness/Contrast, Hue/Saturation/Value not exported")], messages("TwoAdjust")
-    assert messages("Bump") == [(cv.ERROR, "Normal: Bump height is exported as a normal map")]
-    assert messages("Noise") == [(cv.ERROR, "Base Color: Noise Texture not exported")], messages("Noise")
+        (cv.WARNING, "Base Color: Brightness/Contrast, Hue/Saturation/Value baked into a texture on export")]
+    hue = plan("HueSat")
+    assert (hue.width, hue.height, hue.colorspace, hue.role, hue.vector) == (8, 8, 'sRGB', 'BASE_COLOR', ())
+    # Step 3 never errors: everything still exports, some of it inaccurately.
+    assert messages("Bump") == [(cv.WARNING, "Normal: Bump height is exported as a normal map (inaccurate)")]
+    assert messages("Noise") == [(cv.WARNING, "Base Color: Noise Texture dropped on export (Noise Texture uses "
+                                              "Generated coordinates, needs an object UV bake (not supported yet))")]
+    assert plan("Noise") is None
+    assert messages("NoiseUV")[0][0] == cv.WARNING and plan("NoiseUV").width == 2048, messages("NoiseUV")
+    assert "Geometry depends on" in messages("MixGeometry")[0][1] and plan("MixGeometry") is None
+    packed = plan("PackedAdjust")  # Image -> Hue/Sat -> Separate Color -> Roughness: bake before the split
+    assert packed.socket[0] == "Separate" and (packed.colorspace, packed.role) == ('Non-Color', 'PACKED'), packed
+    mapped = plan("MappedAdjust")  # the baked image keeps the Mapping, which exports as UsdTransform2d
+    assert mapped.vector == ("Mapping", "Vector"), mapped
+    assert "different UVs" in messages("TwoMappings")[0][1] and plan("TwoMappings") is None
     assert messages("Subsurface") == [(cv.WARNING, "Subsurface Radius: input is not exported")]
     assert [s for s, _ in messages("Diffuse")] == [cv.WARNING], messages("Diffuse")
     assert flatten.check(materials["HueSat"])[0].node_name == "HSV"
@@ -275,24 +337,206 @@ def test_flatten():
     state, s = scene.asset_linter, scene.asset_linter_conv
     assert bpy.ops.asset_linter.scan() == {'FINISHED'}
     flat = {i.target.name: rules.evaluate(i, s).status for i in state.items if i.kind == 'FLATTEN'}
-    assert flat["M_Direct"] == cv.OK and flat["M_HueSat"] == cv.ERROR, flat
+    assert flat["M_Direct"] == cv.OK and flat["M_HueSat"] == cv.WARNING and flat["M_Noise"] == cv.WARNING, flat
+    assert rules.stage_counts(state, s)['EXPORT'][0] == 0
     assert state.stage == 'EXPORT'  # names are all fine, so the sheet opens on step 3
     assert {state.items[i].kind for i in rules.visible_indices(state, s)} == {'FLATTEN'}
 
+    # Step 3 warnings do not block the export...
     path = os.path.join(bpy.app.tempdir, "flatten.usdz")
+    assert bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path) == {'FINISHED'}
+    assert os.path.getsize(path) > 0
+    os.remove(path)
+
+    # ...but naming errors from steps 1 and 2 still do, unless 'Export Anyway'.
+    bpy.data.objects["SM_Direct"].name = "direct cube"
     try:
         bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path)
-        raise AssertionError("export should be refused while materials are not flat")
+        raise AssertionError("export should be refused while names have errors")
     except RuntimeError as error:  # an ERROR report raises in scripts
-        assert "Fix the errors first (Export)" in str(error), error
-    assert not os.path.exists(path)
+        assert "Fix the errors first (Objects)" in str(error), error
+    assert not os.path.exists(path) and state.stage == 'OBJECTS'
     assert bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path, export_anyway=True) == {'FINISHED'}
     assert os.path.getsize(path) > 0
 
 
+def test_bake_export():
+    """Export bakes color adjustments into textures that exist only inside the USDZ."""
+    import zipfile
+
+    import numpy as np
+    from pxr import Usd, UsdShade
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    size = 32
+    rng = np.random.default_rng(7)
+    pixels = np.ones((size, size, 4), np.float32)
+    pixels[..., :3] = rng.random((size, size, 3))
+    color = bpy.data.images.new("T_Wood_D", size, size)
+    color.pixels = pixels.ravel()
+    data = bpy.data.images.new("T_Wood_ORM", size, size)
+    data.colorspace_settings.name = 'Non-Color'
+    data.pixels = pixels.ravel()
+    srgb = np.array(color.pixels[:], np.float32).reshape(size, size, 4)[..., :3]
+    raw = np.array(data.pixels[:], np.float32).reshape(size, size, 4)[..., :3]
+
+    mat = bpy.data.materials.new("M_Wood")
+    if bpy.app.version < (5, 0, 0):
+        mat.use_nodes = True
+    tree = mat.node_tree
+    bsdf = tree.nodes["Principled BSDF"]
+    tex = tree.nodes.new("ShaderNodeTexImage")
+    tex.image = color
+    mapping = tree.nodes.new("ShaderNodeMapping")
+    mapping.inputs["Scale"].default_value = (2, 2, 1)
+    tree.links.new(tree.nodes.new("ShaderNodeTexCoord").outputs["UV"], mapping.inputs["Vector"])
+    tree.links.new(mapping.outputs[0], tex.inputs["Vector"])
+    invert = tree.nodes.new("ShaderNodeInvert")
+    tree.links.new(tex.outputs["Color"], invert.inputs["Color"])
+    tree.links.new(invert.outputs[0], bsdf.inputs["Base Color"])
+    orm = tree.nodes.new("ShaderNodeTexImage")
+    orm.image = data
+    separate = tree.nodes.new("ShaderNodeSeparateColor")
+    math = tree.nodes.new("ShaderNodeMath")
+    math.operation = 'MULTIPLY'
+    math.inputs[1].default_value = 0.5
+    tree.links.new(orm.outputs["Color"], separate.inputs[0])
+    tree.links.new(separate.outputs[0], math.inputs[0])
+    tree.links.new(math.outputs[0], bsdf.inputs["Roughness"])
+
+    obj = bpy.data.objects.new("SM_Floor", bpy.data.meshes.new("SM_Floor"))
+    scene.collection.objects.link(obj)
+    obj.data.materials.append(mat)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+    before = (len(bpy.data.materials), len(bpy.data.images), len(bpy.data.objects), len(bpy.data.meshes))
+    path = os.path.join(bpy.app.tempdir, "baked.usdz")
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    assert scene.asset_linter.stage == 'EXPORT'  # only warnings left: baking fixes them
+    assert bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path) == {'FINISHED'}
+
+    # The file is untouched: same data-blocks, original material back on the object, selection kept.
+    after = (len(bpy.data.materials), len(bpy.data.images), len(bpy.data.objects), len(bpy.data.meshes))
+    assert after == before, (before, after)
+    assert obj.material_slots[0].material == mat and obj.select_get()
+    assert invert.outputs[0].links[0].to_socket == bsdf.inputs["Base Color"]
+
+    stage = Usd.Stage.Open(path)
+    surface = next(UsdShade.Shader(p) for p in stage.Traverse()
+                   if UsdShade.Shader(p) and UsdShade.Shader(p).GetIdAttr().Get() == "UsdPreviewSurface")
+
+    def source(name):
+        connected = surface.GetInput(name).GetConnectedSources()[0][0]
+        shader = UsdShade.Shader(connected.source.GetPrim())
+        st = shader.GetInput("st").GetConnectedSources()[0][0]
+        return connected.sourceName, shader.GetInput("file").Get().path, UsdShade.Shader(st.source.GetPrim())
+
+    channel, diffuse_file, coords = source("diffuseColor")
+    assert channel == "rgb" and diffuse_file.endswith("T_Wood_01_D.png"), diffuse_file  # T_Wood_D is taken
+    assert coords.GetIdAttr().Get() == "UsdTransform2d" and tuple(coords.GetInput("scale").Get()) == (2, 2)
+    channel, rough_file, _ = source("roughness")
+    assert channel == "r" and rough_file.endswith("T_Wood_R.png"), rough_file
+
+    def baked(name):
+        extract = os.path.join(bpy.app.tempdir, name)
+        with zipfile.ZipFile(path) as archive, open(extract, "wb") as f:
+            f.write(archive.read("textures/" + name))
+        image = bpy.data.images.load(extract)
+        result = np.array(image.pixels[:], np.float32).reshape(size, size, 4)[..., :3]
+        bpy.data.images.remove(image)
+        return result
+
+    def to_linear(c):
+        return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+    def to_srgb(c):
+        return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.clip(c, 0, None) ** (1 / 2.4) - 0.055)
+
+    expected = to_srgb(1 - to_linear(srgb))  # Invert works on scene-linear values
+    assert np.abs(baked("T_Wood_01_D.png") - expected).max() * 255 <= 1.01
+    assert np.abs(baked("T_Wood_R.png")[..., 0] - raw[..., 0] * 0.5).max() * 255 <= 1.01
+
+
+def test_isolate():
+    from asset_linter import isolate
+    from asset_linter.operators import set_active_index
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state = scene.asset_linter
+
+    def material(name):
+        mat = bpy.data.materials.new(name)
+        if bpy.app.version < (5, 0, 0):
+            mat.use_nodes = True
+        return mat
+
+    ma, mb = material("M_A"), material("M_B")
+
+    def cube(name, materials):
+        bpy.ops.mesh.primitive_cube_add()
+        obj = bpy.context.active_object
+        obj.name = name
+        for mat in materials:
+            obj.data.materials.append(mat)
+        return obj
+
+    a, b, c = cube("SM_A", [ma]), cube("SM_B", [mb, ma]), cube("SM_C", [])
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+
+    def index_of(kind, target):
+        return next(i for i, item in enumerate(state.items) if item.kind == kind and item.target == target)
+
+    def slots(obj):
+        return [(slot.link, slot.material.name if slot.material else None) for slot in obj.material_slots]
+
+    original = {obj.name: slots(obj) for obj in (a, b, c)}
+    ghost = isolate.GHOST_NAME
+
+    set_active_index(state, index_of('OBJECT', a))
+    state.isolate = True
+    assert slots(a) == original["SM_A"]
+    assert slots(b) == [('OBJECT', ghost), ('OBJECT', ghost)], slots(b)
+    assert slots(c) == [('OBJECT', ghost)], slots(c)
+    assert [m.name for m in b.data.materials] == ["M_B", "M_A"]  # mesh data untouched
+
+    # A material item keeps that material wherever it is used and ghosts the rest.
+    set_active_index(state, index_of('MATERIAL', ma))
+    assert slots(a) == original["SM_A"]
+    assert slots(b) == [('OBJECT', ghost), ('DATA', "M_A")], slots(b)
+    assert slots(c) == [('OBJECT', ghost)]
+
+    state.ghost_alpha = 0.4
+    bsdf = next(n for n in bpy.data.materials[ghost].node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+    assert abs(bsdf.inputs["Alpha"].default_value - 0.4) < 1e-6
+
+    # Scans and exports see the real materials, then isolate again.
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    assert {item.mat.name for item in state.items if item.kind == 'MATERIAL'} == {"M_A", "M_B"}
+    assert isolate.is_active()
+
+    # Saving writes the file without ghosts and keeps isolating in the session.
+    path = os.path.join(bpy.app.tempdir, "isolate.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+    assert isolate.is_active()
+
+    state.isolate = False
+    assert {obj.name: slots(obj) for obj in (a, b, c)} == original
+    assert len(c.data.materials) == 0
+    assert ghost not in bpy.data.materials and not isolate.is_active()
+
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert ghost not in bpy.data.materials
+    assert not any(isolate._KEY in obj for obj in bpy.data.objects)
+    assert {obj.name: slots(obj) for obj in bpy.data.objects} == original
+    assert not bpy.context.scene.asset_linter.isolate
+
+
 asset_linter.register()
 failed = False
-for test in (test_conventions, test_blender, test_export_objects, test_flatten):
+for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate):
     try:
         test()
         print(f"PASS {test.__name__}")

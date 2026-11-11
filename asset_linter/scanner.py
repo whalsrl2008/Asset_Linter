@@ -2,6 +2,8 @@
 
 import bpy
 
+from . import isolate
+
 IMAGE_NODE_TYPES = {'TEX_IMAGE', 'TEX_ENVIRONMENT'}
 IMAGE_TYPES = {'IMAGE', 'MULTILAYER', 'UV_TEST'}
 
@@ -141,6 +143,12 @@ def collect(context, scope):
 
 
 def scan(context, state):
+    # Isolate's ghost slots would hide the real materials from the scan.
+    with isolate.suspended(context):
+        return _scan(context, state)
+
+
+def _scan(context, state):
     objects, materials, textures = collect(context, state.scope)
     state.items.clear()
     for obj in objects:
