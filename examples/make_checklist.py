@@ -156,7 +156,7 @@ note(c, "SM_ETC_ScaleTwin01 (+ .001)", "인스턴스 둘 다 2배: 한 줄(×2)�
 mixed = obj("SM_ETC_ScaleMixed01", c, (X + 5, 0, 0))
 mixed.scale = (2, 2, 2)
 obj("SM_ETC_ScaleMixed01.001", c, (X + 6, 0, 0), data=mixed.data)
-note(c, "SM_ETC_ScaleMixed01", "오류 'Instances share this data at different scales' → 일괄 Fix 없음. 상세 패널의 "
+note(c, "SM_ETC_ScaleMixed01", "오류 'Instances at different scales' → 일괄 Fix 없음. 상세 패널의 "
                                 "Make Single User & Apply(스케일별로 메시 분리 후 적용, 화면 그대로) 또는 "
                                 "Reset to 1, 1, 1(값만 1로, 크기가 바뀜)")
 rig = obj("SKEL_ScaleRig01", c, (X + 7, 0, 0), data=bpy.data.armatures.new("ScaleRig"))
@@ -341,10 +341,10 @@ cases = [
     ("M_Met_Painted_Red_01_Tex", (0.8, 0.05, 0.05, 1), "오류 'Uses no image texture: should end in _Prm' → Apply"),
     ("MI_Met_Painted_Blu_01_Prm", (0.03, 0.12, 0.7, 1), "오류 'MI_ (Material Instance) is for engines'"),
     ("M_Met_Brushed_01_Prm", (0.62, 0.62, 0.65, 1), "오류 (Color 없음) → 색으로 추정 M_Met_Brushed_Slv_01_Prm"),
-    ("M_Met_Shiny_Gry_01_Prm", (0.22, 0.22, 0.22, 1), "경고 'Unknown MaterialName'"),
+    ("M_Met_Shiny_Gry_01_Prm", (0.22, 0.22, 0.22, 1), "경고 'Unknown material name' (문구에 마우스를 올리면 목록)"),
     ("M_Met_Painted_Xyz_01_Prm", (0.5, 0.5, 0.5, 1), "오류 'Unknown color'"),
     ("M_Met_Painted_Wht_1_Prm", (0.9, 0.9, 0.9, 1), "오류 'Variant number should have 2 digits'"),
-    ("M_met_Matte_Blk_01_Prm", (0.02, 0.02, 0.02, 1), "오류 'did you mean Met?' → M_Met_Matte_Blk_01_Prm"),
+    ("M_met_Matte_Blk_01_Prm", (0.02, 0.02, 0.02, 1), "오류 \"'met' should be Met\" → M_Met_Matte_Blk_01_Prm"),
     ("M_Etc_Raw_Gry_01_Prm", (0.22, 0.22, 0.22, 1), "오류 ('기타' Type 없음)"),
     ("M_Cer_Tile_Wht_01_Prm", (0.9, 0.9, 0.9, 1), "경고 → 비슷한 단어로 M_Cer_Tiled_Wht_01_Prm"),
     ("wood_oak", (0.25, 0.1, 0.03, 1), "오류 → 단어·색으로 M_Wod_Raw_Brn_01_Prm"),

@@ -8,9 +8,9 @@ from bpy.props import (
     PointerProperty,
     StringProperty,
 )
-from bpy.types import PropertyGroup
+from bpy.types import AddonPreferences, PropertyGroup
 
-from . import conventions, front, isolate, navigation
+from . import conventions, front, i18n, isolate, navigation
 
 KIND_ITEMS = [
     ('OBJECT', "Objects", "Object names", 'OBJECT_DATA', 1),
@@ -126,6 +126,18 @@ class ASSETLINTER_Conventions(PropertyGroup):
         description="Image files are expected inside one of these folders (comma separated); "
                     "with Structured Names on",
     )
+    custom_types: StringProperty(
+        name="Extra Types", default="",
+        description="Material Types the project adds, as Code:Description separated by commas (e.g. Brk:Brick)",
+    )
+    custom_material_names: StringProperty(
+        name="Extra Material Names", default="",
+        description="Surface words the project adds, separated by commas (e.g. Sandblasted, Embossed)",
+    )
+    custom_colors: StringProperty(
+        name="Extra Colors", default="",
+        description="Colors the project adds, as Code:Name:#RRGGBB separated by commas (e.g. Tel:Teal:#008080)",
+    )
     material_case: _case('PASCAL')
     prefix_material: StringProperty(name="Prefix", default="M_")
     material_pattern: _pattern()
@@ -224,7 +236,31 @@ class ASSETLINTER_State(PropertyGroup):
                                description="Opacity of the other objects while isolating")
 
 
+def _on_language(self, context):
+    """Redraw Blender's panels and rebuild an open sheet window in the new language."""
+    for window in context.window_manager.windows:
+        for area in window.screen.areas:
+            area.tag_redraw()
+    from . import qt_sheet
+    qt_sheet.rebuild()
+
+
+class ASSETLINTER_Preferences(AddonPreferences):
+    bl_idname = __package__
+
+    language: EnumProperty(
+        name="Language", items=i18n.LANGUAGE_ITEMS, default='EN', update=_on_language,
+        description="Language of the interface. Names and their rules are always English",
+    )
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "language", expand=True)
+        layout.label(text=i18n.tr("Names and their rules (prefixes, codes) are always English."), icon='INFO')
+
+
 classes = (
+    ASSETLINTER_Preferences,
     ASSETLINTER_Conventions,
     ASSETLINTER_Item,
     ASSETLINTER_State,

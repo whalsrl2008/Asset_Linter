@@ -113,6 +113,18 @@ Unique (전용 재질):  M_<CATEGORY>_<AssetName>_<Part>_<NN>_<Property>     M_F
 
 크롬처럼 마감을 뜻하는 것은 색이 아니라 MaterialName으로 씁니다(`M_Met_Plated_Slv_01_Prm`).
 
+**프로젝트에서 추가하는 Type·MaterialName·Color**
+
+위 목록에 없는 것은 프로젝트에서 추가할 수 있습니다. 추가한 항목은 컨벤션 설정에 저장되고 Save Convention JSON에 같이 들어가 팀과 공유됩니다. 검사에서는 기본 목록과 똑같이 인정됩니다.
+
+| JSON 키 | 형식 | 예 |
+|---|---|---|
+| `custom_types` | `코드:설명`, 쉼표로 구분. 코드는 세 글자 `Xxx`이고 기존 Type·오브젝트 분류 코드와 겹치면 안 됨 | `Brk:Brick, Cor:Cork` |
+| `custom_material_names` | PascalCase 단어, 쉼표로 구분 | `Sandblasted, Embossed` |
+| `custom_colors` | `코드:이름:#RRGGBB`(색은 생략 가능), 쉼표로 구분 | `Tel:Teal:#008080` |
+
+Qt 시트의 Name Builder에서 각 목록 옆 **＋** 버튼으로 추가하거나, Naming Convention 패널의 Extra Types / Extra Material Names / Extra Colors 칸에 직접 적습니다(지우기·고치기도 이 칸에서).
+
 ### 텍스처 이름 (기본: 구조형)
 
 텍스처는 자기 머티리얼 이름에서 `M_`를 `T_`로, Property를 **MapType**으로 바꾼 이름입니다.
@@ -398,6 +410,9 @@ Save Convention으로 저장되는 기본값 그대로입니다. 필요한 키�
   "object_pattern": "",
   "material_structure": true,
   "texture_folders": "03_Textures, textures",
+  "custom_types": "",
+  "custom_material_names": "",
+  "custom_colors": "",
   "material_case": "PASCAL",
   "prefix_material": "M_",
   "material_pattern": "",

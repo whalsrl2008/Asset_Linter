@@ -2,8 +2,8 @@ import bpy
 from bpy.types import Panel, UIList
 
 from . import conventions as cv
-from . import front, navigation, origin, qt_sheet, rules
-from .properties import ROLE_LABELS, STAGE_ITEMS
+from . import front, i18n, navigation, origin, qt_sheet, rules
+from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 # Regions wider than this (in pixels) get the extra Info column.
 WIDE_REGION = 900
@@ -32,6 +32,7 @@ class ASSETLINTER_UL_sheet(UIList):
     bl_idname = "ASSETLINTER_UL_sheet"
 
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
+        layout = i18n.Layout(layout)
         target = item.target
         if target is None:
             layout.label(text="(removed - scan again)", icon='GHOST_DISABLED')
@@ -184,12 +185,13 @@ class _MainPanel(_LinterPanel):
     in_window = False
 
     def draw(self, context):
-        layout = self.layout
+        layout = i18n.Layout(self.layout)
         state = context.scene.asset_linter
         s = context.scene.asset_linter_conv
 
         row = layout.row(align=True)
-        row.prop(state, "scope", expand=True)
+        for key, label, _description in SCOPE_ITEMS:  # one button each, so the labels can be translated
+            row.prop_enum(state, "scope", key, text=label)
         row = layout.row(align=True)
         row.operator("asset_linter.scan", icon='VIEWZOOM')
         if not self.in_window:
@@ -248,7 +250,7 @@ class _ConventionPanel(_LinterPanel):
     bl_options = {'DEFAULT_CLOSED'}
 
     def draw(self, context):
-        layout = self.layout
+        layout = i18n.Layout(self.layout)
         layout.use_property_split = True
         layout.use_property_decorate = False
         s = context.scene.asset_linter_conv
@@ -287,6 +289,9 @@ class _ConventionPanel(_LinterPanel):
         col = box.column()
         col.prop(s, "material_structure")
         col.prop(s, "texture_folders")
+        col.prop(s, "custom_types")
+        col.prop(s, "custom_material_names")
+        col.prop(s, "custom_colors")
         col.prop(s, "material_case")
         col.prop(s, "prefix_material")
         col.prop(s, "material_pattern")

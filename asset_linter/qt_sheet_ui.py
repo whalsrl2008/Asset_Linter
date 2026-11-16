@@ -4,7 +4,7 @@ import bpy
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import front, guid, isolate, navigation, operators, origin, qt_details, qt_preview, rules, scanner
+from . import front, guid, i18n, isolate, navigation, operators, origin, qt_details, qt_preview, rules, scanner
 from .properties import SCOPE_ITEMS, STAGE_ITEMS, STAGE_KINDS
 
 COLUMNS = ("Type", "Name", "Status", "Issue", "Suggestion", "Info")
@@ -20,6 +20,17 @@ STATUS_COLORS = {
     cv.WARNING: QtGui.QColor(235, 175, 60),
     cv.OK: QtGui.QColor(120, 195, 120),
 }
+_HELP_ICON = []
+
+
+def _help_icon():
+    if not _HELP_ICON:
+        _HELP_ICON.append(qt_details.help_icon())
+    return _HELP_ICON[0]
+
+
+# Rows fixed in this session: a quiet green behind the row.
+FIXED_BACKGROUND = QtGui.QColor(48, 92, 62)
 
 
 # Applied on top of QDarkStyleSheet. blender-qt keeps forcing 96 DPI fonts into the application,
@@ -81,7 +92,8 @@ class Row:
     """Snapshot of one sheet item; `index` points back into scene.asset_linter.items."""
 
     __slots__ = ("index", "kind", "name", "status", "issues", "suggestion", "info",
-                 "instance_key", "instances", "lead", "member", "shown_status", "hidden_issues")
+                 "instance_key", "instances", "lead", "member", "shown_status", "hidden_issues", "key", "fixed",
+                 "shown_fixed", "has_help")
 
     def __init__(self, index, item, s):
         target = item.target
@@ -95,6 +107,7 @@ class Row:
         if item.kind == 'PLACE' and self.suggestion and not item.is_wall:
             self.suggestion = "→ " + self.suggestion
         self.info = rules.info_text(item) if target else ""
+        self.has_help = any(rules.issue_help(message, s) for message in self.issues)
         # Alt+D duplicates share data: the first one leads a collapsible group of them.
         self.instance_key = item.instance_key if item.kind in {'OBJECT', 'FRONT', 'ORIGIN', 'SCALE'} and item.instances > 1 else ""
         self.instances = 1
@@ -102,6 +115,10 @@ class Row:
         self.member = False  # shown under its group's lead
         self.shown_status = self.status  # a collapsed lead shows the worst status of its group
         self.hidden_issues = 0
+        # The same data-block in the same step, across renames and rescans.
+        self.key = (item.kind, target.as_pointer()) if target else None
+        self.fixed = False  # had issues earlier in this session and has none now
+        self.shown_fixed = False  # a collapsed lead is marked when any of its instances is
 
 
 class SheetModel(QtCore.QAbstractTableModel):
@@ -119,6 +136,9 @@ class SheetModel(QtCore.QAbstractTableModel):
         self.sort_column = -1
         self.sort_order = QtCore.Qt.AscendingOrder
         self.expanded = set()  # instance keys whose members are listed
+        # Rows that had issues, and those of them fixed since: marked in the list until the window closes.
+        self.troubled = set()
+        self.fixed = set()
 
     def rowCount(self, parent=QtCore.QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -128,7 +148,7 @@ class SheetModel(QtCore.QAbstractTableModel):
 
     def headerData(self, section, orientation, role=QtCore.Qt.DisplayRole):
         if orientation == QtCore.Qt.Horizontal and role == QtCore.Qt.DisplayRole:
-            return COLUMNS[section]
+            return i18n.tr(COLUMNS[section])
         return None
 
     def flags(self, index):
@@ -140,9 +160,10 @@ class SheetModel(QtCore.QAbstractTableModel):
     def _text(self, row, column):
         if column == 3:
             extra = len(row.issues) - 1
-            text = (row.issues[0] + (f" (+{extra})" if extra > 0 else "")) if row.issues else ""
+            text = (i18n.tr_any(row.issues[0]) + (f" (+{extra})" if extra > 0 else "")) if row.issues else ""
             if row.hidden_issues:
-                more = f"{row.hidden_issues} more instance(s) with issues"
+                more = (f"문제가 있는 인스턴스 {row.hidden_issues}개 더" if i18n.korean()
+                        else f"{row.hidden_issues} more instance(s) with issues")
                 text = f"{text} · {more}" if text else more
             return text
         if column == COL_NAME:
@@ -150,7 +171,8 @@ class SheetModel(QtCore.QAbstractTableModel):
                 arrow = "▾" if row.instance_key in self.expanded else "▸"
                 return f"{arrow} {row.name}   ×{row.instances}"
             return f"      {row.name}" if row.member else row.name
-        return (KIND_LABELS[row.kind], None, STATUS_LABELS[row.shown_status], None, row.suggestion, row.info)[column]
+        return (i18n.tr(KIND_LABELS[row.kind]), None, i18n.tr(STATUS_LABELS[row.shown_status]), None,
+                i18n.tr_any(row.suggestion), i18n.tr_any(row.info))[column]
 
     def toggle(self, row):
         """Expand or collapse the instances led by the row."""
@@ -169,20 +191,29 @@ class SheetModel(QtCore.QAbstractTableModel):
             return row.name if column == COL_NAME else self._text(row, column)
         if role == QtCore.Qt.DisplayRole:
             return self._text(row, column)
+        if role == QtCore.Qt.DecorationRole and column == 3 and row.has_help and not self.compact:
+            return _help_icon()  # hover the issue for the list to pick from
         if role == QtCore.Qt.DecorationRole and column == (COL_NAME if self.compact else COL_STATUS):
             return STATUS_ICONS[row.shown_status]
         if role == QtCore.Qt.ToolTipRole and column == COL_NAME and row.lead:
             return (f"{row.instances} objects share this object's data (Alt+D duplicates). Mesh and materials "
                     "are checked once; names are checked per object. Click the arrow to list them.")
         if role == QtCore.Qt.ToolTipRole and column == COL_NAME and self.compact:
-            return "\n".join([f"{KIND_LABELS[row.kind]} · {STATUS_LABELS[row.status]}", *row.issues])
+            return "\n".join([f"{i18n.tr(KIND_LABELS[row.kind])} · {i18n.tr(STATUS_LABELS[row.status])}",
+                              *(i18n.tr_any(m) for m in row.issues)])
         if role == QtCore.Qt.ForegroundRole:
             if column == COL_STATUS:
                 return STATUS_COLORS[row.shown_status]
             if column == COL_SUGGESTION:
                 return QtGui.QColor(150, 150, 150)
         if role == QtCore.Qt.ToolTipRole and column == 3 and row.issues:
-            return "\n".join(row.issues)
+            s = bpy.context.scene.asset_linter_conv
+            helps = [i18n.tr_any(h) for h in dict.fromkeys(rules.issue_help(m, s) for m in row.issues) if h]
+            return "\n\n".join(["\n".join(i18n.tr_any(m) for m in row.issues), *helps])
+        if role == QtCore.Qt.BackgroundRole and row.shown_fixed:
+            return FIXED_BACKGROUND
+        if role == QtCore.Qt.ToolTipRole and row.shown_fixed:
+            return "Fixed in this session (had issues, has none now)"
         return None
 
     def setData(self, index, value, role=QtCore.Qt.EditRole):
@@ -199,6 +230,10 @@ class SheetModel(QtCore.QAbstractTableModel):
             target.name = value
             bpy.ops.ed.undo_push(message="Asset Linter: Rename")
         self.refresh()
+        # Typed and entered: scan again once the cell editor has closed.
+        window = self.parent()
+        if hasattr(window, "rescan"):
+            QtCore.QTimer.singleShot(0, lambda: window.rescan(f"Renamed to {target.name}"))
         return True
 
     # MARK: filtering and sorting
@@ -242,6 +277,7 @@ class SheetModel(QtCore.QAbstractTableModel):
         for row in rows:
             row.lead = row.member = False
             row.shown_status, row.hidden_issues = row.status, 0
+            row.shown_fixed = row.fixed
             if row.instance_key:
                 groups.setdefault(row.instance_key, []).append(row)
         result = []
@@ -262,6 +298,7 @@ class SheetModel(QtCore.QAbstractTableModel):
             else:
                 row.shown_status = next(s for s in STATUS_WORST if s in {m.status for m in members})
                 row.hidden_issues = sum(1 for m in members[1:] if m.status != cv.OK)
+                row.shown_fixed = any(m.fixed for m in members)
         return result
 
     def _publish(self):
@@ -284,6 +321,15 @@ class SheetModel(QtCore.QAbstractTableModel):
         scene = bpy.context.scene
         s = scene.asset_linter_conv
         self.all_rows = [Row(i, item, s) for i, item in enumerate(scene.asset_linter.items)]
+        for row in self.all_rows:
+            if row.key is None:
+                continue
+            if row.status != cv.OK:
+                self.troubled.add(row.key)
+                self.fixed.discard(row.key)
+            elif row.key in self.troubled:
+                self.fixed.add(row.key)
+            row.fixed = row.key in self.fixed
         self._publish()
 
 
@@ -497,10 +543,40 @@ class SheetWindow(QtWidgets.QWidget):
         self.preview.overlays = on
         self.preview.request()
 
-    def _on_details_change(self, note):
+    def _on_details_change(self, note, rescan=False):
+        _redraw_blender()
+        if rescan:
+            self.rescan(note)
+        else:
+            self.refresh(note)
+        self.preview.request()
+
+    def rescan(self, note=""):
+        """Scan again after a typed change, staying on the same step and the same item."""
+        state = bpy.context.scene.asset_linter
+        active = state.items[state.active_index] if 0 <= state.active_index < len(state.items) else None
+        key = (active.kind, active.target.as_pointer()) if active is not None and active.target else None
+        with bpy.context.temp_override(**_override()):
+            operators.rescan_keeping_stage(bpy.context, state)
+        if key is not None:
+            index = next((i for i, item in enumerate(state.items)
+                          if item.target is not None and (item.kind, item.target.as_pointer()) == key), -1)
+            if index >= 0:
+                operators.set_active_index(state, index)
         _redraw_blender()
         self.refresh(note)
-        self.preview.request()
+        self._select_active(state)
+
+    def _select_active(self, state):
+        """Select the active item's row without moving Blender's views."""
+        row = next((r for r, x in enumerate(self.model.rows) if x.index == state.active_index), None)
+        if row is None:
+            return
+        selection = self.table.selectionModel()
+        selection.blockSignals(True)
+        self.table.selectRow(row)
+        selection.blockSignals(False)
+        self.table.viewport().update()
 
     # MARK: data
 
@@ -555,7 +631,9 @@ class SheetWindow(QtWidgets.QWidget):
         summary = f"{len(shown)} items · {errors} errors · {warnings} warnings"
         if not self.model.all_rows:
             summary = "No items yet. Press Scan."
+        summary, note = i18n.tr_any(summary), i18n.tr_any(note)
         self.status.setText(f"{summary}    {note}" if note else summary)
+        i18n.translate_widgets(self)  # whatever was (re)built in English: labels, buttons, tooltips
         self._sync_active(state)
 
     def _sync_active(self, state):
@@ -624,9 +702,11 @@ class SheetWindow(QtWidgets.QWidget):
             button.setIcon(STATUS_ICONS[status] if scanned else QtGui.QIcon())
             # The count only, the words in the tooltip.
             count = errors or warnings
-            button.setText(f"{label}  {count}" if scanned and count else label)
+            shown = i18n.tr(label)
+            button.setText(f"{shown}  {count}" if scanned and count else shown)
             description = next(d for k, _l, d, *_ in STAGE_ITEMS if k == key)
-            button.setToolTip(f"{description}\n{errors} errors · {warnings} warnings" if scanned else description)
+            button.setToolTip(i18n.tr_any(f"{description}\n{errors} errors · {warnings} warnings" if scanned
+                                          else description))
             button.setChecked(key == state.stage)
 
         keys = [key for key, *_ in STAGE_ITEMS]
@@ -635,13 +715,13 @@ class SheetWindow(QtWidgets.QWidget):
         following = STAGE_ITEMS[index + 1] if index + 1 < len(keys) else None
         self.next_step.setVisible(scanned and following is not None and not errors)
         if following is not None:
-            self.next_step.setText(f"Next: {following[1]}  →")
+            self.next_step.setText(i18n.tr_any(f"Next: {following[1]}  →"))
         if not scanned:
             self.step_hint.setText("")
         elif errors:
-            self.step_hint.setText("Fix the errors in this step before moving on")
+            self.step_hint.setText(i18n.tr("Fix the errors in this step before moving on"))
         elif following is None:
-            self.step_hint.setText("Ready to export")
+            self.step_hint.setText(i18n.tr("Ready to export"))
         else:
             self.step_hint.setText("")
 
@@ -650,8 +730,8 @@ class SheetWindow(QtWidgets.QWidget):
         self.apply_visible_button.setVisible(not export_step)
         self.export_button.setVisible(export_step)
         grouping = state.stage == 'HIERARCHY'
-        self.apply_selected_button.setText("Group Selected" if grouping else "Apply to Selected")
-        self.apply_visible_button.setText("Group All Visible" if grouping else "Apply All Visible")
+        self.apply_selected_button.setText(i18n.tr("Group Selected" if grouping else "Apply to Selected"))
+        self.apply_visible_button.setText(i18n.tr("Group All Visible" if grouping else "Apply All Visible"))
         if state.stage == 'SCALE':
             tip = ("Apply each object's scale to its data; nothing moves on screen. Instances at different "
                    "scales and armatures are left to you")

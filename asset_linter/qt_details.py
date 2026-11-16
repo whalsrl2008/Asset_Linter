@@ -1,10 +1,10 @@
 """Right-hand panel of the Qt sheet: edit the active item and see everything known about it."""
 
 import bpy
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import flatten, front, navigation, operators, origin, rules, scale, scanner
+from . import flatten, front, i18n, matconv, navigation, operators, origin, rules, scale, scanner
 from .properties import OBJECT_KINDS, ROLE_ITEMS
 
 KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader (export check)",
@@ -38,6 +38,50 @@ def _parse(text, like=None):
     return text
 
 
+def help_icon(size=16):
+    """A round question mark, drawn rather than taken from the style, so it reads the same everywhere."""
+    pixmap = QtGui.QPixmap(size * 2, size * 2)  # drawn at 2x for high DPI screens
+    pixmap.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(pixmap)
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    painter.setPen(QtGui.QPen(QtGui.QColor(120, 170, 230), 2.4))
+    painter.setBrush(QtGui.QColor(60, 90, 130))
+    painter.drawEllipse(QtCore.QRectF(2, 2, size * 2 - 4, size * 2 - 4))
+    font = painter.font()
+    font.setBold(True)
+    font.setPixelSize(int(size * 1.3))
+    painter.setFont(font)
+    painter.setPen(QtGui.QColor(235, 242, 250))
+    painter.drawText(QtCore.QRectF(0, 0, size * 2, size * 2), QtCore.Qt.AlignCenter, "?")
+    painter.end()
+    pixmap.setDevicePixelRatio(2)
+    return QtGui.QIcon(pixmap)
+
+
+def help_badge(tip):
+    """The round "?" next to an issue; hover it (or the issue) for the tooltip."""
+    badge = QtWidgets.QLabel()
+    badge.setPixmap(help_icon().pixmap(16, 16))
+    badge.setToolTip(tip)
+    badge.setCursor(QtCore.Qt.WhatsThisCursor)
+    return badge
+
+
+def _swatch(rgb):
+    """A small colour square for the colour list; linear colours shown in sRGB, transparent as a checker."""
+    pixmap = QtGui.QPixmap(14, 14)
+    if rgb is None:
+        pixmap.fill(QtGui.QColor(230, 230, 230))
+        painter = QtGui.QPainter(pixmap)
+        painter.fillRect(0, 0, 7, 7, QtGui.QColor(160, 160, 160))
+        painter.fillRect(7, 7, 7, 7, QtGui.QColor(160, 160, 160))
+        painter.end()
+    else:
+        srgb = [round(255 * (c ** (1 / 2.2))) for c in rgb]
+        pixmap.fill(QtGui.QColor(*srgb))
+    return QtGui.QIcon(pixmap)
+
+
 class DetailsPanel(QtWidgets.QScrollArea):
     """Rebuilt whenever the active item or its data changes.
 
@@ -59,11 +103,20 @@ class DetailsPanel(QtWidgets.QScrollArea):
 
     # MARK: building
 
+    def _replace_page(self, widget):
+        """Show a new page. The old one is deleted later, not now: the page is rebuilt from inside its own
+        buttons' clicks (Apply, Fix ...), and deleting a button while its click is still running crashes."""
+        old = self.takeWidget()
+        self.setWidget(widget)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
+
     def _show_empty(self, text):
         label = QtWidgets.QLabel(text)
         label.setObjectName("hint")
         label.setAlignment(QtCore.Qt.AlignCenter)
-        self.setWidget(label)
+        self._replace_page(label)
         self._name_edit = None
 
     def _section(self, title):
@@ -112,12 +165,15 @@ class DetailsPanel(QtWidgets.QScrollArea):
         self._layout.setSpacing(8)
         self._header(item, evaluation)
         self._naming(item, target, evaluation, s)
+        if item.kind == 'MATERIAL' and s.material_structure:
+            self._material_builder(target, s)
         if item.kind == 'FLATTEN':
             self._flatten(item.mat)
         self._info(item, target)
         self._custom_props(target)
         self._layout.addStretch(1)
-        self.setWidget(page)
+        i18n.translate_widgets(page)
+        self._replace_page(page)
 
     def _header(self, item, evaluation):
         row = QtWidgets.QHBoxLayout()
@@ -196,7 +252,18 @@ class DetailsPanel(QtWidgets.QScrollArea):
             for severity, message in issues:
                 label = self._value(message)
                 label.setObjectName("issue" + STATUS_LABELS[severity])
-                box.addWidget(label)
+                tip = rules.issue_help(message, s)
+                if not tip:
+                    box.addWidget(label)
+                    continue
+                # A round "?" says there is more to see: the list to pick from, on hover.
+                row = QtWidgets.QHBoxLayout()
+                row.setSpacing(6)
+                row.addWidget(help_badge(tip), 0, QtCore.Qt.AlignTop)  # in front, as in the list
+                row.addWidget(label, 1)
+                label.setToolTip(tip)
+                label.setCursor(QtCore.Qt.WhatsThisCursor)
+                box.addLayout(row)
             form.addRow("Issues", box)
         else:
             form.addRow("Issues", self._value(f"Front faces {s.front_axis}" if item.kind == 'FRONT'
@@ -207,6 +274,213 @@ class DetailsPanel(QtWidgets.QScrollArea):
                                               else "Grouped" if placement and item.used_in
                                               else "Not on a floor plane" if placement
                                               else "Follows the convention"))
+
+    # MARK: material name builder
+
+    def _material_builder(self, material, s):
+        """Pick the parts of a material name from lists instead of remembering every code."""
+        form = self._section("Name Builder")
+        core = cv.NUMBERED_RE.sub("", material.name)
+        type_codes = matconv.types(s)
+        parsed = matconv.parse(core, matconv.MATERIAL_PREFIX, rules.CATEGORIES, type_codes)
+        if parsed is None:
+            suggested = rules.suggest_material(
+                material, s, lambda n: bpy.data.materials.get(n) not in (None, material))
+            parsed = (matconv.parse(suggested, matconv.MATERIAL_PREFIX, rules.CATEGORIES, type_codes)
+                      if suggested else None)
+        users = [o for o in rules.material_users(material) if o.type == 'MESH']
+
+        kind = QtWidgets.QComboBox()
+        kind.addItem("Shared", 'SHARED')
+        kind.setItemData(0, "No texture of its own, or used by several assets", QtCore.Qt.ToolTipRole)
+        kind.addItem("Unique", 'UNIQUE')
+        kind.setItemData(1, "Textures made for one asset", QtCore.Qt.ToolTipRole)
+        kind.setToolTip("Shared: no texture of its own, or used by several assets.\n"
+                        "Unique: textures made for one asset.")
+        form.addRow("Kind", kind)
+
+        type_combo = QtWidgets.QComboBox()
+        for code, label in type_codes.items():
+            type_combo.addItem(f"{code}  ·  {label}", code)
+        name_combo = QtWidgets.QComboBox()
+        for group, names in matconv.material_name_groups(s):
+            if name_combo.count():
+                name_combo.insertSeparator(name_combo.count())
+            for name in names:
+                name_combo.addItem(name, name)
+                name_combo.setItemData(name_combo.count() - 1, group, QtCore.Qt.ToolTipRole)
+        color_combo = QtWidgets.QComboBox()
+        for code, (label, rgb) in matconv.colors(s).items():
+            color_combo.addItem(_swatch(rgb), f"{code}  ·  {label}", code)
+        category_combo = QtWidgets.QComboBox()
+        for code, label in rules.CATEGORIES.items():
+            category_combo.addItem(f"{code}  ·  {label}", code)
+        asset_combo = QtWidgets.QComboBox()
+        asset_combo.setEditable(True)
+        assets = sorted({rules._object_asset(s, o) for o in users} - {""})
+        asset_combo.addItems(assets)
+        asset_combo.setToolTip("The object's name without prefix, category and number (SM_FUR_Chair01 -> Chair)")
+        part_edit = QtWidgets.QLineEdit("All")
+        part_edit.setToolTip("Where on the asset the material goes, in PascalCase; All for the whole asset")
+        number = QtWidgets.QSpinBox()
+        number.setRange(1, 10 ** s.number_digits - 1)
+        prop = "Tex" if rules.has_image_textures(material) else "Prm"
+
+        for combo in (kind, type_combo, name_combo, color_combo, category_combo, asset_combo):
+            # Lists must not widen the panel past its column.
+            combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(8)
+        rows = {}
+        adders = {"Type": self._add_type, "Material Name": self._add_material_name, "Color": self._add_color}
+        for label, widget in (("Type", type_combo), ("Material Name", name_combo), ("Color", color_combo),
+                              ("Category", category_combo), ("Asset Name", asset_combo), ("Part", part_edit)):
+            if label in adders:
+                # A + next to the list adds a word to the convention (shared through the JSON preset).
+                field = QtWidgets.QWidget()
+                line = QtWidgets.QHBoxLayout(field)
+                line.setContentsMargins(0, 0, 0, 0)
+                line.setSpacing(4)
+                line.addWidget(widget, 1)
+                plus = QtWidgets.QPushButton("+")
+                plus.setFixedWidth(28)
+                plus.setToolTip(f"Add a {label.lower()} to the convention (saved with Save Convention)")
+                plus.clicked.connect(lambda _c=False, add=adders[label]: add())
+                line.addWidget(plus)
+                form.addRow(label, field)
+                rows[label] = field
+            else:
+                form.addRow(label, widget)
+                rows[label] = widget
+        form.addRow("Variant", number)
+        form.addRow("Property", self._value(f"{prop}  (the shader {'uses' if prop == 'Tex' else 'uses no'} "
+                                            f"image textures)"))
+        preview = QtWidgets.QLabel()
+        preview.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        preview.setWordWrap(True)
+        apply = QtWidgets.QPushButton("Apply")
+        apply.setToolTip("Rename the material to the name above")
+        line = QtWidgets.QHBoxLayout()
+        line.addWidget(preview, 1)
+        line.addWidget(apply)
+        form.addRow("Name", line)
+
+        def select(combo, value):
+            index = combo.findData(value)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+
+        # Start from the current name, or else the suggestion.
+        if parsed is not None:
+            first, second, third, nn = parsed.parts
+            select(kind, parsed.kind)
+            if parsed.kind == 'SHARED':
+                select(type_combo, first)
+                select(name_combo, second)
+                select(color_combo, third)
+            else:
+                select(category_combo, first)
+                asset_combo.setCurrentText(second)
+                part_edit.setText(third)
+            if nn.isdigit():
+                number.setValue(max(1, min(int(nn), number.maximum())))
+        elif users:
+            select(category_combo, rules.category_of(s, users[0]))
+        # After adding a word the panel is rebuilt: keep what was picked, with the new word selected.
+        restore, self._builder_restore = getattr(self, "_builder_restore", None), None
+        if restore:
+            select(kind, restore["kind"])
+            for combo, key in ((type_combo, "type"), (name_combo, "name"), (color_combo, "color"),
+                               (category_combo, "category")):
+                select(combo, restore[key])
+            asset_combo.setCurrentText(restore["asset"])
+            part_edit.setText(restore["part"])
+            number.setValue(restore["number"])
+
+        def build():
+            nn = f"{number.value():0{s.number_digits}d}"
+            if kind.currentData() == 'SHARED':
+                parts = (type_combo.currentData(), name_combo.currentData(), color_combo.currentData())
+            else:
+                asset = cv.make_body(cv.tokenize(asset_combo.currentText()), 'PASCAL').replace("_", "")
+                part = cv.make_body(cv.tokenize(part_edit.text()), 'PASCAL').replace("_", "") or "All"
+                parts = (category_combo.currentData(), asset or "Asset", part)
+            return f"{matconv.MATERIAL_PREFIX}{'_'.join(parts)}_{nn}_{prop}"
+
+        def update():
+            shared = kind.currentData() == 'SHARED'
+            for label in ("Type", "Material Name", "Color"):
+                form.setRowVisible(rows[label], shared)
+            for label in ("Category", "Asset Name", "Part"):
+                form.setRowVisible(rows[label], not shared)
+            name = build()
+            taken = bpy.data.materials.get(name) not in (None, material)
+            preview.setText(i18n.tr_any(name + ("  (used by another material: change the variant)" if taken else "")))
+            preview.setObjectName("issueError" if taken else "suggestion")
+            preview.style().unpolish(preview)  # pick up the colour of the new object name
+            preview.style().polish(preview)
+            apply.setEnabled(not taken and name != material.name)
+
+        for widget in (kind, type_combo, name_combo, color_combo, category_combo):
+            widget.currentIndexChanged.connect(lambda _i: update())
+        asset_combo.currentTextChanged.connect(lambda _t: update())
+        part_edit.textChanged.connect(lambda _t: update())
+        number.valueChanged.connect(lambda _v: update())
+        apply.clicked.connect(lambda: self._rename(build()))
+        self._builder_capture = lambda: {
+            "kind": kind.currentData(), "type": type_combo.currentData(), "name": name_combo.currentData(),
+            "color": color_combo.currentData(), "category": category_combo.currentData(),
+            "asset": asset_combo.currentText(), "part": part_edit.text(), "number": number.value()}
+        update()
+
+    def _ask(self, title, fields):
+        """A small form; returns the typed values, or None when cancelled."""
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(title)
+        form = QtWidgets.QFormLayout(dialog)
+        edits = []
+        for label, placeholder in fields:
+            edit = QtWidgets.QLineEdit()
+            edit.setPlaceholderText(placeholder)
+            form.addRow(label, edit)
+            edits.append(edit)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QtWidgets.QDialog.Accepted:
+            return None
+        return [edit.text() for edit in edits]
+
+    def _add_word(self, add, values, note, pick):
+        if values is None:
+            return
+        s = bpy.context.scene.asset_linter_conv
+        with bpy.context.temp_override(**self.override()):
+            problem = add(s, *values)
+            if not problem:
+                bpy.ops.ed.undo_push(message=f"Asset Linter: {note}")
+        if problem:
+            QtWidgets.QMessageBox.warning(self, "Asset Linter", problem)
+            return
+        capture = getattr(self, "_builder_capture", None)
+        picked = dict(capture(), **{pick: values[0].strip()}) if capture is not None else None
+        self.on_change(f"{note}: {values[0]}")
+        self._builder_restore = picked  # used by the rebuild right below
+        self.show_item(self.index, force=True)
+
+    def _add_type(self):
+        values = self._ask("Add a material Type", [("Code", "Brk (three letters)"), ("Description", "Brick")])
+        self._add_word(lambda s, code, label: matconv.add_type(s, code, label, rules.CATEGORIES), values,
+                       "Type added", "type")
+
+    def _add_material_name(self):
+        values = self._ask("Add a material name", [("Word", "Sandblasted (PascalCase)")])
+        self._add_word(matconv.add_material_name, values, "Material name added", "name")
+
+    def _add_color(self):
+        values = self._ask("Add a color", [("Code", "Tel (three letters)"), ("Name", "Teal"),
+                                           ("Color", "#008080 (optional)")])
+        self._add_word(matconv.add_color, values, "Color added", "color")
 
     def _commit_name(self):
         if self._name_edit is not None:
@@ -223,7 +497,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
         with bpy.context.temp_override(**self.override()):
             target.name = name
             bpy.ops.ed.undo_push(message="Asset Linter: Rename")
-        self.on_change(f"Renamed to {target.name}")
+        self.on_change(f"Renamed to {target.name}", True)
 
     def _mount_row(self, form, obj, s):
         """Floor / wall / ceiling, stored in the "mount" custom property; Auto guesses from the origin."""
@@ -514,7 +788,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
         keys = [key for key in target.keys() if not key.startswith("_")]
 
         table = QtWidgets.QTableWidget(len(keys), 2)
-        table.setHorizontalHeaderLabels(["Key", "Value"])
+        table.setHorizontalHeaderLabels([i18n.tr("Key"), i18n.tr("Value")])
         table.verticalHeader().hide()
         table.horizontalHeader().setStretchLastSection(True)
         table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -585,7 +859,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
         with bpy.context.temp_override(**self.override()):
             change()
             bpy.ops.ed.undo_push(message=f"Asset Linter: {note}")
-        self.on_change(note)
+        self.on_change(note, True)  # a typed value: scan again
         self.show_item(self.index, force=True)
 
 

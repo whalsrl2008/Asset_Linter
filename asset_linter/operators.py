@@ -8,12 +8,17 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import bake, front, guid, inventory, isolate, navigation, origin, rules, scale, scanner
+from . import bake, front, guid, i18n, inventory, isolate, navigation, origin, rules, scale, scanner
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
 def _state(context):
     return context.scene.asset_linter, context.scene.asset_linter_conv
+
+
+def _report(operator, level, text):
+    """Blender's status line message, in the UI language."""
+    operator.report(level, i18n.tr_any(text))
 
 
 def set_active_index(state, index):
@@ -38,7 +43,7 @@ class ASSETLINTER_OT_scan(Operator):
         issues = sum(errors + warnings for errors, warnings in counts.values())
         given = guid.auto_assign(state, counts)
         note = f", GUIDs given to {given}" if given else ""
-        self.report({'INFO'}, f"{n_obj} objects, {n_mat} materials, {n_tex} textures - {issues} with issues{note}")
+        _report(self, {'INFO'}, f"{n_obj} objects, {n_mat} materials, {n_tex} textures - {issues} with issues{note}")
         return {'FINISHED'}
 
 
@@ -70,7 +75,7 @@ class ASSETLINTER_OT_step(Operator):
             candidates = [i for i in candidates
                           if rules.evaluate(state.items[i], s, False).status != cv.OK]
         if not candidates:
-            self.report({'INFO'}, "Nothing left to check")
+            _report(self, {'INFO'}, "Nothing left to check")
             return {'CANCELLED'}
 
         current = state.active_index
@@ -81,7 +86,7 @@ class ASSETLINTER_OT_step(Operator):
         set_active_index(state, index)
         message = navigation.focus_item(context, state.items[index], state)
         if message:
-            self.report({'WARNING'}, message)
+            _report(self, {'WARNING'}, message)
         return {'FINISHED'}
 
 
@@ -99,7 +104,7 @@ class ASSETLINTER_OT_focus(Operator):
         state, _ = _state(context)
         message = navigation.focus_item(context, state.items[state.active_index], state)
         if message:
-            self.report({'WARNING'}, message)
+            _report(self, {'WARNING'}, message)
         return {'FINISHED'}
 
 
@@ -133,17 +138,17 @@ class ASSETLINTER_OT_apply_suggestion(Operator):
         fixed = sum(rules.apply_fix(state.items[index], s) for index in indices)
         if state.stage == 'HIERARCHY':
             rescan_keeping_stage(context, state)
-            self.report({'INFO'}, f"Grouped {fixed} item(s)")
+            _report(self, {'INFO'}, f"Grouped {fixed} item(s)")
         elif state.stage == 'ORIGIN':
             rescan_keeping_stage(context, state)  # the floor planes below the moved origins change
-            self.report({'INFO'}, f"Moved {fixed} origin(s)")
+            _report(self, {'INFO'}, f"Moved {fixed} origin(s)")
         elif state.stage == 'SCALE':
             rescan_keeping_stage(context, state)
-            self.report({'INFO'}, f"Applied the scale of {fixed} object(s)")
+            _report(self, {'INFO'}, f"Applied the scale of {fixed} object(s)")
         elif state.stage == 'FRONT':
-            self.report({'INFO'}, f"Turned {fixed} model(s)")
+            _report(self, {'INFO'}, f"Turned {fixed} model(s)")
         else:
-            self.report({'INFO'}, f"Renamed {fixed} item(s)")
+            _report(self, {'INFO'}, f"Renamed {fixed} item(s)")
         guid.auto_assign(state, rules.stage_counts(state, s))
         return {'FINISHED'}
 
@@ -168,7 +173,7 @@ class ASSETLINTER_OT_set_front(Operator):
         if obj is None:
             return {'CANCELLED'}
         front.set_front(obj, self.face, s)
-        self.report({'INFO'}, f"Front of {obj.name}: {self.face} now faces {s.front_axis}")
+        _report(self, {'INFO'}, f"Front of {obj.name}: {self.face} now faces {s.front_axis}")
         return {'FINISHED'}
 
 
@@ -259,7 +264,7 @@ class ASSETLINTER_OT_preset_save(Operator, ExportHelper):
     def execute(self, context):
         with open(self.filepath, "w", encoding="utf-8") as f:
             json.dump(_settings_dict(context.scene.asset_linter_conv), f, indent=2, ensure_ascii=False)
-        self.report({'INFO'}, f"Saved {self.filepath}")
+        _report(self, {'INFO'}, f"Saved {self.filepath}")
         return {'FINISHED'}
 
 
@@ -278,7 +283,7 @@ class ASSETLINTER_OT_preset_load(Operator, ImportHelper):
             with open(self.filepath, encoding="utf-8") as f:
                 data = json.load(f)
         except (OSError, ValueError) as error:
-            self.report({'ERROR'}, f"Could not read preset: {error}")
+            _report(self, {'ERROR'}, f"Could not read preset: {error}")
             return {'CANCELLED'}
 
         known = set(_settings_dict(s))
@@ -292,9 +297,9 @@ class ASSETLINTER_OT_preset_load(Operator, ImportHelper):
             except (TypeError, ValueError):
                 skipped.append(key)
         if skipped:
-            self.report({'WARNING'}, "Ignored: " + ", ".join(skipped))
+            _report(self, {'WARNING'}, "Ignored: " + ", ".join(skipped))
         else:
-            self.report({'INFO'}, "Convention loaded")
+            _report(self, {'INFO'}, "Convention loaded")
         return {'FINISHED'}
 
 
@@ -327,7 +332,7 @@ class ASSETLINTER_OT_export_csv(Operator, ExportHelper):
                     ROLE_LABELS[item.role] if item.kind == 'TEXTURE' else "",
                     item.used_in,
                 ])
-        self.report({'INFO'}, f"Exported {len(state.items)} rows")
+        _report(self, {'INFO'}, f"Exported {len(state.items)} rows")
         return {'FINISHED'}
 
 
@@ -377,13 +382,13 @@ class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
         failing = [label for key, label, *_ in STAGE_ITEMS if rules.stage_counts(state, s)[key][0]]
         if failing and not self.export_anyway:
             open_first_failing_stage(state, s)
-            self.report({'ERROR'}, f"Fix the errors first ({', '.join(failing)}) or check 'Export Anyway'")
+            _report(self, {'ERROR'}, f"Fix the errors first ({', '.join(failing)}) or check 'Export Anyway'")
             return {'CANCELLED'}
         if not failing:
             guid.auto_assign(state, rules.stage_counts(state, s))
         objects = self.limited(context)
         if not objects:
-            self.report({'ERROR'}, "Nothing to export: no object matches the limits")
+            _report(self, {'ERROR'}, "Nothing to export: no object matches the limits")
             return {'CANCELLED'}
         limited = self.selected_only or self.visible_only
         # The USD exporter only limits to the selection, so the objects to export are selected for the
@@ -396,7 +401,7 @@ class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
             with isolate.suspended(context), bake.BakedExport(context, objects) as baked,                     _without_properties(objects, ifc=not self.ifc_properties):
                 result = bpy.ops.wm.usd_export(filepath=self.filepath, selected_objects_only=limited)
         except RuntimeError as error:
-            self.report({'ERROR'}, f"Export failed: {error}")
+            _report(self, {'ERROR'}, f"Export failed: {error}")
             return {'CANCELLED'}
         finally:
             if limited:
@@ -404,7 +409,7 @@ class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
                 context.view_layer.objects.active = active
         if 'FINISHED' in result:
             note = f" (baked {baked.count} texture(s))" if baked.count else ""
-            self.report({'INFO'}, f"Exported {len(objects)} object(s) to {self.filepath}{note}")
+            _report(self, {'INFO'}, f"Exported {len(objects)} object(s) to {self.filepath}{note}")
         return result
 
     def limited(self, context):
@@ -464,7 +469,7 @@ class ASSETLINTER_OT_open_window(Operator):
 
     def execute(self, context):
         if navigation.open_sheet_window(context) is None:
-            self.report({'WARNING'}, "Could not open a window")
+            _report(self, {'WARNING'}, "Could not open a window")
             return {'CANCELLED'}
         return {'FINISHED'}
 
@@ -504,7 +509,7 @@ class ASSETLINTER_OT_export_objects(Operator, ExportHelper):
         objects = scanner.scope_objects(context, self.scope)
         with isolate.suspended(context):
             count = inventory.write_csv(self.filepath, objects, self.include_custom)
-        self.report({'INFO'}, f"Exported {count} objects")
+        _report(self, {'INFO'}, f"Exported {count} objects")
         return {'FINISHED'}
 
 

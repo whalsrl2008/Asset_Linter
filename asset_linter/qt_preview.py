@@ -14,7 +14,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import front, navigation, origin
+from . import front, i18n, navigation, origin
 
 SHADING_ITEMS = (('MATERIAL', "Material Preview"), ('SOLID', "Solid"))
 FOV = math.radians(40)
@@ -377,6 +377,7 @@ class PreviewWidget(QtWidgets.QWidget):
     def _tag(painter, anchor, text, align=QtCore.Qt.AlignCenter):
         """Text on a dark rounded backing, readable over any scene; centered on anchor (a QPointF)
         or, for AlignLeft, starting at it."""
+        text = i18n.tr_any(text)
         metrics = painter.fontMetrics()
         box = metrics.boundingRect(QtCore.QRect(0, 0, 1000, 1000), QtCore.Qt.AlignCenter, text)
         box = QtCore.QRectF(box).adjusted(-6, -3, 6, 3)

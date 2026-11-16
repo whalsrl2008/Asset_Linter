@@ -156,15 +156,14 @@ def _texture_coordinates(node):
     if link is None:
         if node.type == _IMAGE:
             return ("UV",), ()
-        return None, "uses Generated coordinates, needs an object UV bake (not supported yet)"
+        return None, "uses Generated coordinates"  # the issue's tooltip says why that is lost
     source = (link.from_node.name, link.from_socket.identifier)
     path = []
     while True:
         current = link.from_node
         if current.type == 'TEX_COORD':
             if link.from_socket.identifier != "UV":
-                return None, (f"uses {link.from_socket.name} coordinates, "
-                              "needs an object UV bake (not supported yet)")
+                return None, f"uses {link.from_socket.name} coordinates"
             return tuple(path) + ("UV",), source
         if current.type == 'UVMAP':
             return tuple(path) + ("UVMAP", current.uv_map), source

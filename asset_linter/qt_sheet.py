@@ -122,6 +122,22 @@ def open_window():
     return _window
 
 
+def rebuild():
+    """Build the open sheet window again (after the language changed), where it was."""
+    global _window
+    if _window is None:
+        return
+    try:
+        geometry = _window.geometry()
+        _window.close()  # _closed forgets it
+    except RuntimeError:
+        geometry = None
+    _window = None
+    window = open_window()
+    if geometry is not None:
+        window.setGeometry(geometry)
+
+
 def _closed(window):
     """blender-qt deletes a managed window once it closes, so the next open builds a new one."""
     global _window

@@ -294,7 +294,7 @@ def _structure_issues(obj, name, rule, s):
         if own and wanted and own != wanted:
             issues.append((cv.ERROR, f"Category {own} does not match ifc_class {obj['ifc_class']} ({wanted})"))
         elif core.startswith(type_prefix) and not own:
-            issues.append((cv.ERROR, f"Missing category code after '{type_prefix}' ({', '.join(CATEGORIES)})"))
+            issues.append((cv.ERROR, f"Missing category code after '{type_prefix}'"))
     if core.startswith(rule.prefix):
         body = core[len(rule.prefix):]
         digits = number_digits(s, obj)
@@ -364,7 +364,10 @@ def expected(item, s):
     """The expected form of the item's name, for the details panels."""
     rule = rule_for(item, s)
     if item.kind == 'MATERIAL' and s.material_structure:
-        return matconv.form(matconv.MATERIAL_PREFIX, "<Prm|Tex>")
+        core = cv.NUMBERED_RE.sub("", item.target.name) if item.target else ""
+        first = core[len(matconv.MATERIAL_PREFIX):].split("_", 1)[0] if core.startswith(matconv.MATERIAL_PREFIX) else ""
+        kind = matconv.kind_of(first, CATEGORIES, matconv.types(s))
+        return matconv.form(matconv.MATERIAL_PREFIX, "<Prm|Tex>", kind)
     if item.kind == 'TEXTURE' and s.material_structure:
         return f"{matconv.TEXTURE_PREFIX}<its material's parts>_<MapType>"
     if item.kind == 'OBJECT' and s.object_categories:
@@ -480,10 +483,10 @@ def _suggest_plain(obj, rule, s, is_taken):
 _PASCAL_RE = re.compile(r"[A-Z][A-Za-z0-9]*")
 
 
-def _near_code(token):
+def _near_code(token, s=None):
     """The Type or category code a wrongly cased token stands for (met -> Met), or ""."""
     lowered = token.lower()
-    return next((code for code in (*matconv.TYPES, *CATEGORIES) if code.lower() == lowered), "")
+    return next((code for code in (*matconv.types(s), *CATEGORIES) if code.lower() == lowered), "")
 
 
 def material_users(material):
@@ -512,21 +515,26 @@ def material_issues(material, s):
     if not core.startswith(matconv.MATERIAL_PREFIX):
         return []  # the missing prefix is reported already
     tokens = core[len(matconv.MATERIAL_PREFIX):].split("_")
-    kind = matconv.kind_of(tokens[0], CATEGORIES)
+    type_codes = matconv.types(s)
+    kind = matconv.kind_of(tokens[0], CATEGORIES, type_codes)
     if kind is None:
-        near = _near_code(tokens[0])
-        hint = f": did you mean {near}?" if near else ""
-        return [(cv.ERROR, f"'{tokens[0]}' is neither a Type ({', '.join(matconv.TYPES)}) "
-                           f"nor an object category ({', '.join(CATEGORIES)}){hint}")]
+        near = _near_code(tokens[0], s)
+        if near in CATEGORIES and tokens[0][:1].isupper() and tokens[0][1:].islower():
+            # Written like a Type (Etc): don't send a shared material to the unique form.
+            return [(cv.ERROR, f"Unknown Type '{tokens[0]}' ({near} is an object category, for unique materials)")]
+        if near:
+            return [(cv.ERROR, f"'{tokens[0]}' should be {near}")]
+        return [(cv.ERROR, f"Unknown Type or category '{tokens[0]}'")]
     if len(tokens) != 5:
-        return [(cv.ERROR, "Should be " + matconv.form(matconv.MATERIAL_PREFIX, "<Prm|Tex>"))]
+        return _missing_parts(tokens, kind, s)
     issues = []
     _first, name, third, number, prop = tokens
     if kind == 'SHARED':
-        if name not in matconv.MATERIAL_NAMES:
-            issues.append((cv.WARNING, f"Unknown MaterialName '{name}' ({', '.join(matconv.MATERIAL_NAMES)})"))
-        if third not in matconv.COLORS:
-            issues.append((cv.ERROR, f"Unknown color '{third}' ({', '.join(matconv.COLORS)})"))
+        names, palette = matconv.material_names(s), matconv.colors(s)
+        if name not in names:
+            issues.append((cv.WARNING, f"Unknown material name '{name}'"))
+        if third not in palette:
+            issues.append((cv.ERROR, f"Unknown color '{third}'"))
     else:
         if not _PASCAL_RE.fullmatch(name):
             issues.append((cv.WARNING, "AssetName should be PascalCase"))
@@ -544,6 +552,79 @@ def material_issues(material, s):
         why = "Uses image textures" if expected == "Tex" else "Uses no image texture"
         issues.append((cv.ERROR, f"{why}: should end in _{expected}"))
     return issues
+
+
+_SLOTS = {'SHARED': ("MaterialName", "Color", "NN", "Property"),
+          'UNIQUE': ("AssetName", "Part", "NN", "Property")}
+_SLOT_LABELS = {"MaterialName": "material name", "Color": "color", "NN": "variant number", "Property": "Prm/Tex",
+                "AssetName": "asset name", "Part": "part"}
+
+
+def _missing_parts(tokens, kind, s):
+    """Which parts a material name lacks (or has too many of), shown in place: M_Met_Brushed_<Color>_01_Prm."""
+    names, palette = matconv.material_names(s), matconv.colors(s)
+
+    def fits(slot, token):
+        if slot == "NN":
+            return token.isdigit()
+        if slot == "Property":
+            return token in matconv.PROPERTIES
+        if token.isdigit() or token in matconv.PROPERTIES:
+            return False
+        if slot == "Color":
+            return token in palette
+        if slot == "MaterialName":
+            return token not in palette or token in names
+        return True  # AssetName, Part: any word
+
+    rest, parts, missing = list(tokens[1:]), [tokens[0]], []
+    for slot in _SLOTS[kind]:
+        if rest and fits(slot, rest[0]):
+            parts.append(rest.pop(0))
+        else:
+            parts.append(f"<{slot}>")
+            missing.append(slot)
+    shown = matconv.MATERIAL_PREFIX + "_".join(parts)
+    issues = []
+    if missing:
+        issues.append((cv.ERROR, f"Missing {', '.join(_SLOT_LABELS[m] for m in missing)}: {shown}"))
+    if rest:
+        issues.append((cv.ERROR, f"Extra part{'s' if len(rest) > 1 else ''} {', '.join(rest)}"))
+    return issues
+
+
+def issue_help(message, s):
+    """The list an issue refers to, for a tooltip: the codes and words to pick from, or ""."""
+    def lines(title, items):
+        return title + "\n" + "\n".join(f"  {code}  ·  {label}" for code, label in items)
+
+    text = message.lower()
+    types = lines("Types", matconv.types(s).items())
+    categories = lines("Object categories", CATEGORIES.items())
+    if "unknown type" in text or "should be" in text and "'" in text and "<" not in text:
+        return f"{types}\n\n{categories}"
+    if "category" in text:
+        return categories
+    if "material name" in text:
+        return "Material names\n" + "\n".join(f"  {group}: {', '.join(names)}"
+                                              for group, names in matconv.material_name_groups(s))
+    if "map type" in text or ("should end in _" in text and "used as" in text):
+        return lines("Map types", matconv.MAP_LABELS.items())
+    if "unknown color" in text or "missing color" in text:
+        return lines("Colors", ((code, label) for code, (label, _rgb) in matconv.colors(s).items()))
+    if "coordinates" in text:
+        return ("Procedural textures on Generated or Object coordinates only export through an object UV bake, "
+                "which is not supported yet. Feed the texture UV coordinates, or bake it to an image.")
+    if "instances at different scales" in text:
+        return ("Instances share one mesh, and one mesh can't hold two sizes.\n"
+                "Make Single User & Apply: each scale gets its own copy of the mesh, then the scale is applied "
+                "(instances at the same scale keep sharing one); nothing moves on screen.\n"
+                "Reset to 1, 1, 1: sets the value only; the object changes size on screen.")
+    if "armature" in text and "scale" in text:
+        return "Bones, poses and the meshes the armature deforms all follow its scale, so it is left to you."
+    if "variant number" in text:
+        return f"{s.number_digits} digits, e.g. {'1'.zfill(s.number_digits)}"
+    return ""
 
 
 def _unique_users(material, category, asset, s):
@@ -593,7 +674,8 @@ def suggest_material(material, s, is_taken):
     prop = "Tex" if has_image_textures(material) else "Prm"
     number = next((int(t) for t in tokens if t.isdigit()), None)
     rest = [t for t in tokens if not t.isdigit() and t not in matconv.PROPERTIES]
-    first = _near_code(rest[0]) if rest else ""
+    first = _near_code(rest[0], s) if rest else ""
+    type_codes, names, palette = matconv.types(s), matconv.material_names(s), matconv.colors(s)
     if first in CATEGORIES and rest[0] != first:
         first = ""  # 'Etc' or 'fur': too unsure to call it unique; let the words decide
 
@@ -602,7 +684,7 @@ def suggest_material(material, s, is_taken):
         part = cv.make_body(cv.tokenize(rest[2]), 'PASCAL').replace("_", "") if len(rest) > 2 else "All"
         parts = [first, asset or "Asset", part]
     else:
-        known = first in matconv.TYPES
+        known = first in type_codes
         if known:
             kind_type, rest = first, rest[1:]
         else:
@@ -615,18 +697,18 @@ def suggest_material(material, s, is_taken):
         elif not kind_type:
             return ""
         else:
-            name = next((_vocab(t, matconv.MATERIAL_NAMES) for t in rest if _vocab(t, matconv.MATERIAL_NAMES)), "")
+            name = next((_vocab(t, names) for t in rest if _vocab(t, names)), "")
             if not name and known and rest:
                 # Already in the structure: keep its word, spelled like the list when it is close.
-                name = (_vocab(rest[0], matconv.MATERIAL_NAMES, close=True)
+                name = (_vocab(rest[0], names, close=True)
                         or cv.make_body(cv.tokenize(rest[0]), 'PASCAL').replace("_", ""))
             if not name:
-                name = next((n for n in matconv.MATERIAL_NAMES if n.lower() in words), "Raw")
-            color = next((_vocab(t, matconv.COLORS) for t in rest if _vocab(t, matconv.COLORS)), "")
+                name = next((n for n in names if n.lower() in words), "Raw")
+            color = next((_vocab(t, palette) for t in rest if _vocab(t, palette)), "")
             if not color:
                 color = next((matconv.COLOR_WORDS[w] for w in words if w in matconv.COLOR_WORDS), "")
             if not color:
-                color = matconv.nearest_color(*_material_rgb(material))
+                color = matconv.nearest_color(*_material_rgb(material), palette=palette)
             parts = [kind_type, name, color]
 
     number = number or 1
@@ -642,10 +724,10 @@ def _texture_stems(item, s):
     material does not follow the convention yet."""
     stems = []
     for material in _texture_materials(item):
-        stem = matconv.stem_of(material.name, CATEGORIES)
+        stem = matconv.stem_of(material.name, CATEGORIES, matconv.types(s))
         if stem is None:
             suggested = suggest_material(material, s, lambda n: bpy.data.materials.get(n) not in (None, material))
-            stem = matconv.stem_of(suggested, CATEGORIES) if suggested else None
+            stem = matconv.stem_of(suggested, CATEGORIES, matconv.types(s)) if suggested else None
         if stem:
             stems.append(stem)
     return stems
@@ -680,14 +762,16 @@ def texture_issues(item, image, s):
         code, stem = tokens[-1], "_".join(tokens[:-1])
         allowed = _map_codes(item, image)
         if code not in matconv.MAP_CODES:
-            issues.append((cv.ERROR, f"Should end in a map type ({', '.join(matconv.MAP_CODES)})"))
+            issues.append((cv.ERROR, "Missing map type at the end"))
         elif allowed and code not in allowed:
             issues.append((cv.WARNING, f"Used as {ROLE_LABELS[item.role]}: should end in _{allowed[0]}"))
-        stems = [st for st in (matconv.stem_of(m.name, CATEGORIES) for m in _texture_materials(item)) if st]
+        stems = [st for st in (matconv.stem_of(m.name, CATEGORIES, matconv.types(s))
+                               for m in _texture_materials(item)) if st]
         if stems and stem not in stems:
             issues.append((cv.WARNING, f"Should follow its material: T_{stems[0]}_<MapType>"))
-        elif not stems and matconv.parse(core, matconv.TEXTURE_PREFIX, CATEGORIES) is None:
-            issues.append((cv.ERROR, "Should be " + matconv.form(matconv.TEXTURE_PREFIX, "<MapType>")))
+        elif not stems and matconv.parse(core, matconv.TEXTURE_PREFIX, CATEGORIES, matconv.types(s)) is None:
+            kind = matconv.kind_of(tokens[0], CATEGORIES, matconv.types(s))
+            issues.append((cv.ERROR, "Should be " + matconv.form(matconv.TEXTURE_PREFIX, "<MapType>", kind)))
     issues += _file_issues(image, core, s)
     return issues
 
@@ -772,11 +856,10 @@ def _evaluate_scale(item):
     mirror = " (mirrored)" if scale.mirrored(result.scale) else ""
     issues = [(cv.ERROR, f"Scale is {scale.text(result.scale)}{mirror}, not 1, 1, 1")]
     if result.state == scale.MIXED:
-        issues.append((cv.ERROR, "Instances share this data at different scales: use Make Single User & Apply, "
-                                 "or Reset to 1, 1, 1"))
+        issues.append((cv.ERROR, "Instances at different scales: see the buttons below"))
         return Evaluation(cv.ERROR, issues, "")
     if result.state == scale.MANUAL:
-        issues.append((cv.ERROR, "Armature: apply its scale by hand (Ctrl+A), its bones and skinned meshes follow"))
+        issues.append((cv.ERROR, "Armature: apply its scale by hand (Ctrl+A)"))
         return Evaluation(cv.ERROR, issues, "")
     return Evaluation(cv.ERROR, issues, "Apply scale")
 

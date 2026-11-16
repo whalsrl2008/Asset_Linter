@@ -43,7 +43,7 @@ def _plane(scene):
 def _image_name(material, plan, s, taken):
     if s.material_structure:
         # The texture follows its material: M_Met_Painted_Yel_01_Tex -> T_Met_Painted_Yel_01_BC.
-        stem = matconv.stem_of(material.name, rules.CATEGORIES)
+        stem = matconv.stem_of(material.name, rules.CATEGORIES, matconv.types(s))
         code = matconv.MAP_TYPES.get(plan.role, (None,))[0]
         name = f"{matconv.TEXTURE_PREFIX}{stem}_{code}" if stem and code else None
         if name and name not in taken and name not in bpy.data.images:

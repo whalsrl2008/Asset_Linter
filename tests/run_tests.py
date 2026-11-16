@@ -331,7 +331,7 @@ def test_flatten():
     # Step 3 never errors: everything still exports, some of it inaccurately.
     assert messages("Bump") == [(cv.WARNING, "Normal: Bump height is exported as a normal map (inaccurate)")]
     assert messages("Noise") == [(cv.WARNING, "Base Color: Noise Texture dropped on export (Noise Texture uses "
-                                              "Generated coordinates, needs an object UV bake (not supported yet))")]
+                                              "Generated coordinates)")]
     assert plan("Noise") is None
     assert messages("NoiseUV")[0][0] == cv.WARNING and plan("NoiseUV").width == 2048, messages("NoiseUV")
     assert "Geometry depends on" in messages("MixGeometry")[0][1] and plan("MixGeometry") is None
@@ -1227,14 +1227,16 @@ def test_materials():
     assert "should end in _Prm" in ev(wrong_prop.name).issues[0][1]
     assert ev(wrong_prop.name).suggestion == "M_Met_Painted_Red_01_Prm"
     assert ev(instance.name).issues[-1][1].startswith("MI_ (Material Instance)")
-    assert "Should be M_<Type>" in ev(no_color.name).issues[0][1]
+    assert ev(no_color.name).issues[0][1] == "Missing color: M_Met_Brushed_<Color>_01_Prm", ev(no_color.name).issues
     assert ev(no_color.name).suggestion == "M_Met_Brushed_Slv_01_Prm", ev(no_color.name).suggestion
-    assert ev(unknown_name.name).status == cv.WARNING and "Unknown MaterialName" in ev(unknown_name.name).issues[0][1]
+    assert ev(unknown_name.name).status == cv.WARNING and "Unknown material name 'Shiny'" in ev(unknown_name.name).issues[0][1]
     assert "Unknown color 'Xyz'" in ev(unknown_color.name).issues[0][1]
     assert "Variant number should have 2 digits" in ev(short_number.name).issues[0][1]
-    assert "did you mean Met?" in ev(wrong_case.name).issues[0][1]
+    assert ev(wrong_case.name).issues[0][1] == "'met' should be Met"
+    assert "Met  ·  Metal" in rules.issue_help(ev(wrong_case.name).issues[0][1], s)
+    assert "Slv  ·  Silver" in rules.issue_help("Unknown color 'Xyz'", s)
     assert ev(wrong_case.name).suggestion == "M_Met_Painted_Yel_02_Prm", ev(wrong_case.name).suggestion  # 01 taken
-    assert "neither a Type" in ev(old_etc.name).issues[0][1]  # Etc is no Type any more
+    assert ev(old_etc.name).issues[0][1] == "Unknown Type 'Etc' (ETC is an object category, for unique materials)"
     assert ev(legacy.name).suggestion == "M_Wod_Raw_Brn_01_Prm", ev(legacy.name).suggestion
     assert ev(unnamed.name).suggestion == ""  # nothing tells shared or unique
     assert ev(sofa_mat.name).suggestion == "M_FUR_Sofa_All_01_Tex", ev(sofa_mat.name).suggestion
@@ -1247,6 +1249,25 @@ def test_materials():
     mra = ev("T_FUR_Chair_Seat_01_ORM", texs)  # metallic in the red channel: MRA, not ORM
     assert "should end in _MRA" in mra.issues[0][1] and mra.suggestion == "T_FUR_Chair_Seat_01_MRA", mra
     assert rules.expected(texs["chair_nrm"], s) == "T_<its material's parts>_<MapType>"
+
+    # Words the project adds: a Type, a surface word and a color, kept in the convention.
+    from asset_linter import matconv
+    assert matconv.add_type(s, "brk", "Brick", rules.CATEGORIES).startswith("A Type code")
+    assert matconv.add_type(s, "Met", "Metal", rules.CATEGORIES) == "Met is a Type already"
+    assert "object category FUR" in matconv.add_type(s, "Fur", "Fur", rules.CATEGORIES)
+    assert matconv.add_type(s, "Brk", "Brick", rules.CATEGORIES) == ""
+    assert matconv.add_material_name(s, "sand blasted").startswith("A material name")
+    assert matconv.add_material_name(s, "Sandblasted") == ""
+    assert matconv.add_color(s, "Tel", "Teal", "#zz").startswith("The color")
+    assert matconv.add_color(s, "Tel", "Teal", "#008080") == ""
+    assert s.custom_types == "Brk:Brick" and s.custom_colors == "Tel:Teal:#008080", (s.custom_types, s.custom_colors)
+    custom = material("M_Brk_Sandblasted_Tel_01_Prm", (0.0, 0.2, 0.2, 1))
+    mesh_object("SM_ETC_Custom01", custom)
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    mats = {i.mat.name: i for i in state.items if i.kind == 'MATERIAL'}
+    texs = {i.image.name: i for i in state.items if i.kind == 'TEXTURE'}
+    assert ev(custom.name).status == cv.OK, ev(custom.name).issues
+    assert matconv.nearest_color((0.0, 0.22, 0.22), palette=matconv.colors(s)) == "Tel"
 
     # Renaming the material first keeps its textures' suggestions (they follow the new name).
     rules.apply_fix(mats[legacy.name], s)
@@ -1325,10 +1346,38 @@ def test_lights():
     assert ev(under_old).suggestion == "LGT_Point_HallMain01", ev(under_old).suggestion
 
 
+def test_i18n():
+    """Korean UI: messages translated where they are shown; names, codes and forms stay English."""
+    from asset_linter import i18n
+    saved = i18n.language
+    try:
+        assert i18n.tr_any("Unknown color 'Xyz'") == "Unknown color 'Xyz'"  # English by default
+        i18n.language = lambda: 'KO'
+        cases = {
+            "Unknown color 'Xyz'": "알 수 없는 색 'Xyz'",
+            "'met' should be Met": "'met'은(는) Met여야 함",
+            "Missing color: M_Met_Brushed_<Color>_01_Prm": "색 없음: M_Met_Brushed_<Color>_01_Prm",
+            "Missing prefix 'SM_FUR_'": "접두사 'SM_FUR_'가 없음",
+            "Scale is -1, 1, 1 (mirrored), not 1, 1, 1": "스케일이 -1, 1, 1 (미러), 1, 1, 1이 아님",
+            "Origin should be at the center of the bottom face (floor, guessed object)":
+                "원점은 아랫면 중심에 있어야 함 (바닥, 추정 오브젝트)",
+            "Floor (guessed) · bottom face": "바닥 (추정) · 아랫면",
+            "Duplicate numbering ('.001')": "Blender 자동 번호('.001')가 붙음",
+            "  Met  ·  Metal": "  Met  ·  금속",
+            "Apply to Selected": "선택 항목 적용",
+        }
+        for english, korean in cases.items():
+            assert i18n.tr_any(english) == korean, (english, i18n.tr_any(english))
+        # Names never change, even when they look like UI words.
+        assert i18n.tr_any("SM_FUR_Chair01") == "SM_FUR_Chair01"
+    finally:
+        i18n.language = saved
+
+
 asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
-             test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights):
+             test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights, test_i18n):
     try:
         test()
         print(f"PASS {test.__name__}")
