@@ -130,6 +130,7 @@ class ASSETLINTER_Item(PropertyGroup):
     instance_key: StringProperty()
     # Placement: the plane the object stands on ("" when none); plane rows count the objects on them.
     is_plane: BoolProperty()
+    is_wall: BoolProperty()
     members: IntProperty()
 
     @property

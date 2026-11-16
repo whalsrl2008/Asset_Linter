@@ -91,7 +91,7 @@ class Row:
         self.status = evaluation.status
         self.issues = [message for _, message in evaluation.issues]
         self.suggestion = evaluation.suggestion
-        if item.kind == 'PLACE' and self.suggestion:
+        if item.kind == 'PLACE' and self.suggestion and not item.is_wall:
             self.suggestion = "→ " + self.suggestion
         self.info = rules.info_text(item) if target else ""
         # Alt+D duplicates share data: the first one leads a collapsible group of them.

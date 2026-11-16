@@ -140,12 +140,19 @@ def space_name(item, s):
 
 def _evaluate_placement(item, s):
     obj = item.target
+    if item.is_wall:
+        if obj.get("ifc_class"):
+            return Evaluation(cv.OK, [], "")
+        return Evaluation(cv.WARNING, [(cv.WARNING, "Wall without an ifc_class: its WAL_ name needs IfcWall")],
+                          WALL_SUGGESTION)
     if item.is_plane:
         space = space_name(item, s)
-        if obj.parent is not None and obj.parent.name == space:
-            return Evaluation(cv.OK, [], "")
-        return Evaluation(cv.WARNING, [(cv.WARNING, f"Floor plane not grouped yet ({item.members} objects on it)")],
-                          space)
+        issues = []
+        if obj.parent is None or obj.parent.name != space:
+            issues.append((cv.WARNING, f"Floor plane not grouped yet ({item.members} objects on it)"))
+        if not obj.get("ifc_class"):
+            issues.append((cv.WARNING, "No ifc_class yet: grouping makes it an IfcSlab"))
+        return Evaluation(cv.status_of(issues), issues, space if issues else "")
     rule = origin.check(obj, s)
     if rule is not None and not rule.ok:
         issues = [(cv.WARNING, origin.message(rule))]
@@ -177,6 +184,9 @@ def _evaluate_front(item, s):
     return Evaluation(cv.WARNING, issues, f"Front {wall}, away from the wall" if wall else "")
 
 
+WALL_SUGGESTION = "ifc_class = " + hierarchy.WALL_CLASS
+
+
 def apply_fix(item, s):
     """Apply the row's suggestion: rename, or group under the plane's space. True when something changed."""
     evaluation = evaluate(item, s)
@@ -187,6 +197,9 @@ def apply_fix(item, s):
         if face is None:
             return False
         front.set_front(item.target, face, s)
+        return True
+    if item.kind == 'PLACE' and item.is_wall:
+        item.target["ifc_class"] = hierarchy.WALL_CLASS
         return True
     if item.kind == 'PLACE':
         obj = item.target
@@ -234,6 +247,8 @@ def info_text(item):
     """Short description for the sheet's Info column."""
     target = item.target
     if item.kind == 'PLACE':
+        if item.is_wall:
+            return f"Wall · {target.get('ifc_class') or 'no ifc_class'}"
         if item.is_plane:
             return f"Floor plane · {item.members} object(s) on it"
         return f"On {item.used_in}" if item.used_in else "Not on a floor plane"

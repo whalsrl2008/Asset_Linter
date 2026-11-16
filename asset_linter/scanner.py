@@ -2,7 +2,7 @@
 
 import bpy
 
-from . import front, hierarchy, isolate
+from . import front, hierarchy, isolate, origin
 
 IMAGE_NODE_TYPES = {'TEX_IMAGE', 'TEX_ENVIRONMENT'}
 IMAGE_TYPES = {'IMAGE', 'MULTILAYER', 'UV_TEST'}
@@ -153,8 +153,14 @@ def _instance_key(obj):
 
 
 def _add_placement(context, state, objects):
-    """Step 1 rows: every floor plane, then every object that could stand on one."""
+    """Step 1 rows: every wall, every floor plane, then every object that could stand on one."""
     s = context.scene.asset_linter_conv
+    # Walls are listed for their ifc_class only; they stay out of the spaces.
+    for wall in origin.walls(s, objects):
+        item = state.items.add()
+        item.kind = 'PLACE'
+        item.obj = wall
+        item.is_wall = True
     if not hierarchy.patterns(s):
         return
     floor_planes = hierarchy.planes(objects, s)

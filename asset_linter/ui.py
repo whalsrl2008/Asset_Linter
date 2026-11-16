@@ -85,7 +85,9 @@ def _steps(layout, state, s):
 
 
 def _suggestion_text(item, evaluation):
-    return f"Group under {evaluation.suggestion}" if item.kind == 'PLACE' else evaluation.suggestion
+    if item.kind == 'PLACE' and not item.is_wall and not evaluation.suggestion.startswith("Move origin"):
+        return f"Group under {evaluation.suggestion}"
+    return evaluation.suggestion
 
 
 def _front_buttons(layout, target, s):
@@ -145,7 +147,9 @@ def _details(layout, state, s):
     elif item.kind == 'FRONT':
         box.label(text=f"Front faces {s.front_axis}", icon='CHECKMARK')
     elif item.kind == 'PLACE':
-        box.label(text="Grouped" if item.used_in or item.is_plane else "Not on a floor plane", icon='CHECKMARK')
+        text = ("Wall: ifc_class set" if item.is_wall else
+                "Grouped" if item.used_in or item.is_plane else "Not on a floor plane")
+        box.label(text=text, icon='CHECKMARK')
     else:
         box.label(text="Follows the convention", icon='CHECKMARK')
 

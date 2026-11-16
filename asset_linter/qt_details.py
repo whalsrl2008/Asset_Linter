@@ -143,7 +143,8 @@ class DetailsPanel(QtWidgets.QScrollArea):
             suggestion = self._value(evaluation.suggestion)
             suggestion.setObjectName("suggestion")
             fixes_origin = evaluation.suggestion.startswith("Move origin")
-            apply = QtWidgets.QPushButton(("Fix" if fixes_origin else "Group") if placement else "Apply")
+            apply = QtWidgets.QPushButton(("Fix" if fixes_origin else "Set" if item.is_wall else "Group")
+                                          if placement else "Apply")
             if item.kind == 'FRONT':
                 apply.setText("Fix")
                 apply.setToolTip("Turn the mesh so that side faces the front axis; nothing moves on screen")
@@ -158,11 +159,11 @@ class DetailsPanel(QtWidgets.QScrollArea):
                 apply.clicked.connect(lambda: self._rename(evaluation.suggestion))
             row.addWidget(suggestion, 1)
             row.addWidget(apply)
-            form.addRow(("Fix" if fixes_origin else "Group under") if placement
+            form.addRow(("Fix" if fixes_origin else "Set" if item.is_wall else "Group under") if placement
                         else "Fix" if item.kind == 'FRONT' else "Suggestion", row)
-        if placement:
+        if placement and not item.is_wall:
             form.addRow("Floor plane", self._value(item.used_in or "None below the origin"))
-            if not item.is_plane:
+            if not item.is_plane and not item.is_wall:
                 self._mount_row(form, target, s)
 
         if item.kind == 'FRONT':
@@ -191,6 +192,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
             form.addRow("Issues", box)
         else:
             form.addRow("Issues", self._value(f"Front faces {s.front_axis}" if item.kind == 'FRONT'
+                                              else "Wall, not grouped into a space" if item.is_wall
                                               else "Grouped" if placement and item.used_in
                                               else "Not on a floor plane" if placement
                                               else "Follows the convention"))

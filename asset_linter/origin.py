@@ -5,7 +5,8 @@
 - ceiling: center of the top face
 
 The mount comes from the custom property "mount" (floor / wall / ceiling). Without it, the face the origin
-already sits on tells the mount, and an origin on no face at all is taken as a floor object.
+already sits on tells the mount. An origin on no face at all is a wall object when one of its sides touches
+a wall, otherwise a floor object.
 """
 
 from typing import NamedTuple
@@ -122,15 +123,19 @@ def check(obj, s):
 def _check(obj, s, mount):
     low, high = box(obj)
     guessed = mount not in MOUNTS
+    side = None
     if guessed:
-        mount = _guess(low, high) or "floor"
+        mount = _guess(low, high)
+        if mount is None:
+            side = wall_side(obj, low, high, walls(s))
+            mount = "wall" if side is not None else "floor"
     origin = Vector()
     if mount == "floor":
         target = _face_center(low, high, 2, -1)
     elif mount == "ceiling":
         target = _face_center(low, high, 2, 1)
     else:
-        side = wall_side(obj, low, high, walls(s))
+        side = side or wall_side(obj, low, high, walls(s))
         if side is None:
             # No wall nearby: any side face center will do, the nearest one is the fix.
             centers = [_face_center(low, high, axis, sign) for axis, sign in _SIDES]

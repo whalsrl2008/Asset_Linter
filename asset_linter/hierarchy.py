@@ -164,8 +164,15 @@ def _parent_keep(obj, parent):
     obj.matrix_world = world
 
 
+SLAB_CLASS = "IfcSlab"
+WALL_CLASS = "IfcWall"
+
+
 def group(obj, plane, name):
-    """Put the plane (and the object, when it isn't the plane) under the plane's space Empty."""
+    """Put the plane (and the object, when it isn't the plane) under the plane's space Empty.
+    A plane without an ifc_class becomes an IfcSlab, so its SLB_ name follows the convention."""
+    if not plane.get("ifc_class"):
+        plane["ifc_class"] = SLAB_CLASS
     space = _ensure_group(plane, name)
     for member in (plane, obj):
         if member.parent != space:

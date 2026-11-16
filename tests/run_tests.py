@@ -625,6 +625,10 @@ def test_hierarchy():
     # The space empties pass the object naming step (IfcSpace -> SPC_).
     spaces = [i for i in state.items if i.kind == 'OBJECT' and i.obj.name.startswith("SPC_")]
     assert len(spaces) == 3 and all(rules.evaluate(i, s).status == cv.OK for i in spaces)
+    # Grouping made the planes IfcSlab, so their SLB_ names pass the object naming step too.
+    assert living["ifc_class"] == "IfcSlab"
+    slabs = [i for i in state.items if i.kind == 'OBJECT' and i.obj.name in {"SLB_Living", "SLB_Upper"}]
+    assert len(slabs) == 2 and all(rules.evaluate(i, s).status == cv.OK for i in slabs)
 
 
 def test_origin():
@@ -685,6 +689,25 @@ def test_origin():
     assert (chair.matrix_world.translation - Vector((2, 2, 0.2))).length < 1e-5
     assert (twin.matrix_world.translation - Vector((3, 2, 0.2))).length < 1e-5
     assert all(origin.check(o, s).ok for o in (switch, chair, twin, lamp))
+
+    # An origin on no face, next to a wall: guessed as a wall object, the side against the wall is the fix.
+    socket = box("SK_Socket", (0, 0, 0), size=(0.08, 0.06, 0.1))  # origin in the middle of the box
+    socket.location = (0.14, 1, 0.3)
+    bpy.context.view_layer.update()
+    result = origin.check(socket, s)
+    assert result.mount == "wall" and result.guessed and not result.ok
+    assert (result.target - Vector((-0.04, 0, 0))).length < 1e-6, result.target
+    far = box("FUR_Box", (0, 0, 0), size=(0.2, 0.2, 0.2))  # the same in the middle of the room: floor
+    far.location = (2, -1, 0.5)
+    bpy.context.view_layer.update()
+    assert origin.check(far, s).mount == "floor"
+
+    # The wall gets a row of its own in the Hierarchy step for its ifc_class.
+    from asset_linter import rules, scanner
+    scanner.scan(bpy.context, scene.asset_linter)
+    row = next(i for i in scene.asset_linter.items if i.kind == 'PLACE' and i.is_wall)
+    assert row.obj == wall and rules.evaluate(row, s).suggestion == "ifc_class = IfcWall"
+    assert rules.apply_fix(row, s) and wall["ifc_class"] == "IfcWall" and rules.evaluate(row, s).status == "OK"
 
     # Without walls nearby, any side face center passes.
     s.wall_pattern = ""
