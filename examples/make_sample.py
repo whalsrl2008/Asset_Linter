@@ -112,7 +112,12 @@ mesh("SK_Robot", ops.primitive_cube_add, (6, 3, 0.5), metal, size=1)            
 bpy.ops.object.light_add(type='SUN', location=(4, -4, 6))
 bpy.context.active_object.name = "Light"
 bpy.ops.object.light_add(type='POINT', location=(-2, 2, 3))
-bpy.context.active_object.name = "LGT_Fill01"                                        # OK
+bpy.context.active_object.name = "LGT_Point_Fill01"                                  # point light with no fixture
+lamp = mesh("SM_LIT_Lamp01", ops.primitive_cylinder_add, (2, 2, 1), m_wood, radius=0.15, depth=0.3)  # OK fixture
+bpy.ops.object.light_add(type='POINT', location=(2, 2, 1))
+bpy.context.active_object.name = "LGT_Point_Lamp01"                                  # OK: named after its fixture
+bpy.context.active_object.parent = lamp
+bpy.context.active_object.location = (0, 0, 0)
 bpy.ops.object.camera_add(location=(10, -10, 7), rotation=(math.radians(63), 0, math.radians(45)))
 scene.camera = bpy.context.active_object
 bpy.context.active_object.name = "Camera"

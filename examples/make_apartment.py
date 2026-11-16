@@ -152,7 +152,12 @@ add("SM_OPN_Door01", "IfcDoor", inner, (5, 3.4, STOREY_Z + 1.05), (0.15, 0.9, 2.
 add("SM_OPN_Window01", "IfcWindow", balcony, (2.5, 0, STOREY_Z + 1.2), (3.0, 0.1, 2.0), m_room, "WINDOW")
 
 # Devices and furniture: belong to the room they are in ------------------------------------------
-device("SM_LIT_CeilingLight01", "IfcLightFixture", living, 2.5, 2, 2.35, (0.6, 0.6, 0.05), ifc_type="POINTSOURCE")
+fixture = device("SM_LIT_CeilingLight01", "IfcLightFixture", living, 2.5, 2, 2.35, (0.6, 0.6, 0.05),
+                 ifc_type="POINTSOURCE")
+glow = bpy.data.objects.new("LGT_Area_CeilingLight01", bpy.data.lights.new("CeilingLight01", 'AREA'))  # OK
+scene.collection.objects.link(glow)
+glow.parent = fixture
+glow.location = (0, 0, -0.03)
 device("SM_ELE_Switch01", "IfcSwitchingDevice", living, 4.8, 3.6, 1.2, (0.08, 0.02, 0.12), ifc_type="TOGGLESWITCH")
 device("SM_ELE_Outlet01", "IfcOutlet", living, 0.2, 2, 0.3, (0.02, 0.08, 0.08), ifc_type="POWEROUTLET")
 device("SM_HVC_AirConditioner01", "IfcUnitaryEquipment", living, 0.4, 3.6, 1.0, (0.4, 0.3, 1.8), ifc_type="SPLITSYSTEM")

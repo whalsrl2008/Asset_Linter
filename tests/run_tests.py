@@ -1039,7 +1039,7 @@ def test_categories():
     copy = obj("chair copy", None, chair.data)
     obj("SM_STR_Room01_Wall")
     obj("SM_APP_AirPurifier01", "IfcElectricAppliance")
-    obj("LGT_Living01", kind='LIGHT')
+    obj("LGT_Sun_Main01", kind='LIGHT').data.type = 'SUN'
     space = obj("SPC_Living01", "IfcSpace", kind='EMPTY')
     no_number = obj("SM_FUR_Sofa", "IfcFurniture")
     wrong = obj("SM_APP_Desk01", "IfcFurniture")
@@ -1056,7 +1056,7 @@ def test_categories():
         return rules.evaluate(rows[o.name] if not isinstance(o, str) else rows[o], s)
 
     for name in ("SM_FUR_Chair01", "SM_FUR_Chair01.001", "SM_STR_Room01_Wall", "SM_APP_AirPurifier01",
-                 "LGT_Living01", "SPC_Living01"):
+                 "LGT_Sun_Main01", "SPC_Living01"):
         assert ev(name).status == cv.OK, (name, ev(name).issues)
     assert "2-digit number" in ev(no_number).issues[0][1], ev(no_number).issues
     assert ev(wrong).issues[0][1] == "Category APP does not match ifc_class IfcFurniture (FUR)", ev(wrong).issues
@@ -1112,6 +1112,15 @@ def test_categories():
     assert names == ["SM_ETC_Bench01", "SM_ETC_Bench01.001", "SM_ETC_Bench01.002"], names
     assert all(rules.evaluate(i, s).status == cv.OK for i in state.items
                if i.kind == 'OBJECT' and i.obj.data == bench.data)
+
+    # Without an ifc_class, the words of the name tell the category; the last word wins.
+    for name, expected in (("Ceiling", "SM_STR_Ceiling01"), ("living_wall", "SM_STR_LivingWall01"),
+                           ("Door.001", "SM_OPN_Door01"), ("WallLamp", "SM_LIT_WallLamp01"),
+                           ("misc thing", "SM_ETC_MiscThing01")):
+        guessed = obj(name)
+        assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+        rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
+        assert ev(guessed).suggestion == expected, (name, ev(guessed).suggestion)
 
     # The default floor and wall patterns follow the convention; the space takes the plane's name.
     floor = obj("SM_STR_Living01_Floor")
@@ -1243,10 +1252,63 @@ def test_materials():
     assert any("Packed into the .blend" in m for _, m in ev("sofa_diffuse", texs).issues)
 
 
+def test_lights():
+    """Light objects: LGT_<Type>_<fixture name>[_<NN>] under their SM_LIT_ fixture; only a Sun stands alone."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+
+    def mesh_object(name, ifc=None):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        if ifc:
+            obj["ifc_class"] = ifc
+        return obj
+
+    def light(name, kind, parent=None):
+        obj = bpy.data.objects.new(name, bpy.data.lights.new(name, kind))
+        scene.collection.objects.link(obj)
+        obj.parent = parent
+        return obj
+
+    bulb = mesh_object("SM_LIT_LightBulb01", "IfcLightFixture")
+    good = light("LGT_Point_LightBulb01", 'POINT', bulb)
+    track = mesh_object("SM_LIT_TrackLight01")
+    spot1 = light("LGT_Spot_TrackLight01_01", 'SPOT', track)
+    spot2 = light("spot b", 'SPOT', track)
+    lamp = mesh_object("SM_LIT_DeskLamp01")
+    wrong_type = light("LGT_Spot_DeskLamp01", 'POINT', lamp)
+    wrong_name = light("LGT_Area_Panel01", 'AREA', mesh_object("SM_LIT_CeilingPanel01"))
+    sun = light("LGT_Sun_Main01", 'SUN')
+    loose = light("LGT_Point_Fill01", 'POINT')
+    chair = mesh_object("SM_FUR_Chair01")
+    on_chair = light("LGT_Point_Glow01", 'POINT', chair)
+    old_fixture = mesh_object("LT_Hall_Main", "IfcLightFixture")
+    under_old = light("Light", 'POINT', old_fixture)
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
+
+    def ev(obj):
+        return rules.evaluate(rows[obj.name], s)
+
+    for obj in (good, spot1, sun):
+        assert ev(obj).status == cv.OK, (obj.name, ev(obj).issues)
+    assert ev(spot2).suggestion == "LGT_Spot_TrackLight01_02", ev(spot2).suggestion
+    assert ev(wrong_type).issues[0][1] == "Point light named Spot", ev(wrong_type).issues
+    assert ev(wrong_type).suggestion == "LGT_Point_DeskLamp01", ev(wrong_type).suggestion
+    assert "Should be named after its fixture: LGT_Area_CeilingPanel01" in ev(wrong_name).issues[0][1]
+    assert ev(loose).status == cv.WARNING and "outside a light fixture" in ev(loose).issues[0][1]
+    assert "is not a light fixture" in ev(on_chair).issues[0][1]
+    # The fixture is not named yet: the light follows the name it will get.
+    assert ev(under_old).suggestion == "LGT_Point_HallMain01", ev(under_old).suggestion
+
+
 asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
-             test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials):
+             test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights):
     try:
         test()
         print(f"PASS {test.__name__}")

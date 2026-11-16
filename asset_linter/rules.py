@@ -152,11 +152,63 @@ def _legacy_category(obj):
     return ""
 
 
+# Words in a name that tell the category of a mesh without an ifc_class (living_wall -> STR).
+CATEGORY_WORDS = {
+    "STR": ("wall", "walls", "floor", "ceiling", "slab", "roof", "column", "pillar", "beam", "stair", "stairs",
+            "railing", "partition"),
+    "OPN": ("door", "window"),
+    "FUR": ("chair", "table", "sofa", "couch", "bed", "desk", "shelf", "bookshelf", "cabinet", "stool", "bench",
+            "wardrobe", "drawer", "dresser"),
+    "APP": ("fridge", "refrigerator", "tv", "television", "washer", "cooktop", "oven", "microwave", "purifier",
+            "appliance", "wallpad"),
+    "LIT": ("lamp", "light", "bulb", "chandelier", "pendant", "sconce", "downlight"),
+    "ELE": ("switch", "outlet", "socket", "plug"),
+    "HVC": ("aircon", "conditioner", "boiler", "heater", "radiator", "vent", "diffuser", "fan", "thermostat"),
+    "PLB": ("toilet", "sink", "basin", "faucet", "shower", "bathtub", "tub", "valve"),
+    "SNS": ("sensor", "detector"),
+    "FIR": ("sprinkler", "extinguisher"),
+}
+_WORD_CATEGORIES = {word: code for code, words in CATEGORY_WORDS.items() for word in words}
+
+
+def _word_category(obj):
+    """The category the words of the name suggest; the last such word wins (WallLamp -> LIT), or ""."""
+    words = cv.tokenize(cv.NUMBERED_RE.sub("", obj.name))
+    return next((_WORD_CATEGORIES[w.lower()] for w in reversed(words) if w.lower() in _WORD_CATEGORIES), "")
+
+
 def category_of(s, obj):
     """The category a mesh belongs in: from its ifc_class, else the valid one its name already has, else the
-    one an old per-class prefix stands for."""
+    one an old per-class prefix stands for, else the one the words of its name suggest."""
     return (IFC_CATEGORIES.get(obj.get("ifc_class")) or name_category(s, obj) or _legacy_category(obj)
-            or FALLBACK_CATEGORY)
+            or _word_category(obj) or FALLBACK_CATEGORY)
+
+
+# Light objects: LGT_<Type>_..., the type from the Blender light.
+LIGHT_TYPES = {'POINT': "Point", 'SPOT': "Spot", 'AREA': "Area", 'SUN': "Sun"}
+FIXTURE_CATEGORY = "LIT"
+
+
+def light_type(obj):
+    return LIGHT_TYPES.get(getattr(obj.data, "type", ""), "Point")
+
+
+def is_light_fixture(s, obj):
+    return obj is not None and uses_category(s, obj) and category_of(s, obj) == FIXTURE_CATEGORY
+
+
+def _fixture_body(s, fixture):
+    """<Name><NN> of a light fixture that follows the convention (SM_LIT_LightBulb01 -> LightBulb01), or None."""
+    core = cv.NUMBERED_RE.sub("", fixture.name)
+    prefix = object_prefix(s, fixture)
+    if not core.startswith(prefix):
+        return None
+    body = core[len(prefix):].split("_", 1)[0]
+    return body if named_re(s.number_digits).fullmatch(body) else None
+
+
+def _fixture_lights(fixture):
+    return sorted((c for c in fixture.children if c.type == 'LIGHT'), key=lambda c: c.name)
 
 
 def object_prefix(s, obj):
@@ -164,6 +216,8 @@ def object_prefix(s, obj):
         spatial = SPATIAL_PREFIXES.get(obj.get("ifc_class"))
         if spatial is not None:
             return spatial
+        if obj.type == 'LIGHT':
+            return f"{s.prefix_light}{light_type(obj)}_"
         if uses_category(s, obj):
             return f"{_type_prefix(s, obj)}{category_of(s, obj)}_"
         return _type_prefix(s, obj)
@@ -185,6 +239,7 @@ def _object_prefixes(s):
     types = [s.prefix_mesh, s.prefix_skinned, s.prefix_armature, s.prefix_light,
              s.prefix_camera, s.prefix_empty, s.prefix_curve, s.prefix_other]
     with_codes = [f"{t}{code}_" for t in (s.prefix_mesh, s.prefix_skinned) if t for code in CATEGORIES]
+    with_codes += [f"{s.prefix_light}{kind}_" for kind in LIGHT_TYPES.values() if s.prefix_light]
     return [*with_codes, *types, *IFC_PREFIXES.values(), *SPATIAL_PREFIXES.values()]
 
 
@@ -194,9 +249,42 @@ def is_instance(obj):
         o.data == obj.data and o != obj for o in bpy.data.objects)
 
 
+def _light_issues(obj, core, rule, s):
+    """LGT_<Type>_<fixture name>[_<NN>] under a light fixture; a Sun may stand alone as LGT_Sun_<Name><NN>."""
+    if not core.startswith(rule.prefix):
+        own = core[len(s.prefix_light):].split("_", 1)[0] if core.startswith(s.prefix_light) else ""
+        if own in LIGHT_TYPES.values():
+            return [(cv.ERROR, f"{light_type(obj)} light named {own}")]
+        return []  # the missing prefix is reported already
+    body = core[len(rule.prefix):]
+    digits = s.number_digits
+    parent = obj.parent
+    if is_light_fixture(s, parent):
+        fixture = _fixture_body(s, parent)
+        if fixture is not None:
+            if len(_fixture_lights(parent)) == 1:
+                if body != fixture:
+                    return [(cv.ERROR, f"Should be named after its fixture: {rule.prefix}{fixture}")]
+            elif not re.fullmatch(re.escape(fixture) + r"_\d{%d}" % digits, body):
+                return [(cv.ERROR, f"Should be named after its fixture, numbered: "
+                                   f"{rule.prefix}{fixture}_{'1'.zfill(digits)}")]
+            return []
+    issues = []
+    if parent is not None:
+        issues.append((cv.WARNING, f"Parent {parent.name} is not a light fixture (SM_{FIXTURE_CATEGORY}_...)"))
+    elif obj.data is not None and obj.data.type != 'SUN':
+        issues.append((cv.WARNING, f"{light_type(obj)} light outside a light fixture: "
+                                   f"parent it to its SM_{FIXTURE_CATEGORY}_ mesh"))
+    if body and not named_re(digits).fullmatch(body):
+        issues.append((cv.ERROR, f"Should be <Name><{digits}-digit number>, e.g. Main{'1'.zfill(digits)}"))
+    return issues
+
+
 def _structure_issues(obj, name, rule, s):
     """Category code and <Name><NN>[_<Part>] checks of the category convention."""
     core = cv.NUMBERED_RE.sub("", name)
+    if obj.type == 'LIGHT':
+        return _light_issues(obj, core, rule, s)
     issues = []
     if uses_category(s, obj) and not core.startswith(rule.prefix):
         type_prefix = _type_prefix(s, obj)
@@ -304,6 +392,8 @@ def _suggest_object(obj, rule, s, is_taken):
     """<prefix><Name><NN>[_<Part>]. Instances share one name, numbered the way Blender numbers duplicates
     (SM_FUR_Chair01, SM_FUR_Chair01.001 ...): the name of an instance that already follows the convention,
     else the suggestion for the instance whose name is closest to it."""
+    if obj.type == 'LIGHT':
+        return _suggest_light(obj, rule, s, is_taken)
     if not is_instance(obj):
         return _suggest_plain(obj, rule, s, is_taken)
     own = cv.NUMBERED_RE.sub("", obj.name)
@@ -323,6 +413,32 @@ def _suggest_object(obj, rule, s, is_taken):
     lead_rule = cv.Rule(object_prefix(s, lead), "", s.object_case, s.object_pattern)
     name = _suggest_plain(lead, lead_rule, s, lambda n: bpy.data.objects.get(n) not in (None, lead))
     return name if obj == lead else _next_instance_name(name)
+
+
+def _suggest_light(obj, rule, s, is_taken):
+    """Named after its light fixture (numbered when the fixture holds several lights), else rebuilt."""
+    parent = obj.parent
+    fixture = None
+    if is_light_fixture(s, parent):
+        fixture = _fixture_body(s, parent)
+        if fixture is None:
+            # The fixture is not named yet: follow the name it will get.
+            parent_rule = cv.Rule(object_prefix(s, parent), "", s.object_case, s.object_pattern)
+            suggested = _suggest_object(parent, parent_rule, s,
+                                        lambda n: bpy.data.objects.get(n) not in (None, parent))
+            if suggested.startswith(parent_rule.prefix):
+                fixture = cv.NUMBERED_RE.sub("", suggested)[len(parent_rule.prefix):].split("_", 1)[0]
+    if fixture is None:
+        return _suggest_plain(obj, rule, s, is_taken)
+    lights = _fixture_lights(parent)
+    if len(lights) == 1:
+        return f"{rule.prefix}{fixture}"
+    number = lights.index(obj) + 1
+    while True:
+        candidate = f"{rule.prefix}{fixture}_{number:0{s.number_digits}d}"
+        if not is_taken(candidate):
+            return candidate
+        number += 1
 
 
 def _suggest_plain(obj, rule, s, is_taken):
@@ -746,7 +862,8 @@ def evaluate(item, s, with_suggestion=True):
         issues += texture_issues(item, target, s)
     if item.kind == 'OBJECT' and s.object_categories:
         structure = _structure_issues(target, target.name, rule, s)
-        if structure and structure[0][1].startswith(("Category", "Missing category")):
+        if structure and (structure[0][1].startswith(("Category", "Missing category"))
+                          or " light named " in structure[0][1]):
             # Says more than the generic missing prefix.
             issues = [i for i in issues if not i[1].startswith("Missing prefix")]
         issues += structure

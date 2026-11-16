@@ -40,7 +40,19 @@ SM _ FUR _ Chair01            SM _ STR _ Room01 _ Wall
 - **이름 + 번호:** PascalCase 이름에 번호를 붙여 씁니다. 번호 자릿수는 `number_digits`(기본 2)로 정하고 **정확히 그 자릿수**만 허용합니다. 기본이면 `Chair01`은 통과, `Chair1`·`Chair001`은 오류입니다. 오브젝트가 100개를 넘는 큰 프로젝트라면 3으로 올립니다(`Chair001`). 하나뿐이어도 번호를 붙입니다. 위치(방 이름)는 이름에 넣지 않습니다. 어느 공간에 있는지는 Hierarchy(공간 그룹)가 나타냅니다.
 - **부위:** 어떤 것에 딸린 부분일 때만 `_` 뒤에 PascalCase로 붙입니다(`_Wall`, `_Floor`, 여럿이면 `_Wall01`).
 - **인스턴스:** 메시를 공유하는 Alt+D 인스턴스는 Blender의 `.001`, `.002` 번호를 그대로 둡니다. `SM_FUR_Chair01.001`은 `SM_FUR_Chair01`의 두 번째 인스턴스로 보고 경고하지 않습니다. 인스턴스가 아닌데 `.001`이 붙으면 경고합니다.
-- 라이트·카메라·아마추어 같은 다른 타입은 분류 코드 없이 `<타입>_<이름><번호>`입니다. 예: `LGT_Living01`, `CAM_Main01`
+- 카메라·아마추어 같은 다른 타입은 분류 코드 없이 `<타입>_<이름><번호>`입니다. 예: `CAM_Main01`
+- **조명:** 조명기구 메시와 빛을 내는 Light 오브젝트를 나눕니다.
+  ```
+  SM_LIT_LightBulb01                 조명기구 메시 (분류 LIT)
+  └─ LGT_Point_LightBulb01           Light 오브젝트: LGT_<종류>_<조명기구 이름>
+  SM_LIT_TrackLight01
+  ├─ LGT_Spot_TrackLight01_01        한 기구에 Light가 여럿이면 뒤에 번호
+  └─ LGT_Spot_TrackLight01_02
+  LGT_Sun_Main01                     Sun만 조명기구 없이 자체 이름
+  ```
+  - 종류는 Blender Light 타입을 따릅니다(`Point`, `Spot`, `Area`, `Sun`). 타입과 다르면 오류입니다.
+  - Point·Spot·Area는 조명기구(`SM_LIT_`) 메시의 자식이어야 하고, 아니면 경고합니다. 조명기구를 옮기거나 복제하면 빛도 따라갑니다.
+  - 제안 이름은 부모 조명기구 이름에서 만듭니다. 조명기구 이름이 아직 규칙에 맞지 않으면 그 제안 이름을 따릅니다.
 - 공간 계층(Empty)은 IFC 계층 접두사를 씁니다. 공간 계층의 번호는 동·층·호수처럼 **의미 있는 숫자**라서 번호는 필요하지만 자릿수는 검사하지 않습니다. 예: `BLDG_Dong101`, `LV_Floor12`, `SPC_Unit1203`, `SPC_Living01`
 
 예: `SM_FUR_Chair01`, `SM_STR_Room01_Wall`, `SM_APP_AirPurifier01`, `SM_LIT_CeilingLamp01`
@@ -333,6 +345,19 @@ Color Ramp, Mix, Math 같은 중간 노드는 통과해서 따라갑니다. 판�
 - 알려진 접두사(분류 코드 포함)를 떼고 남은 단어를 PascalCase로 붙인 뒤 번호를 붙입니다. 이름 끝에 번호가 있으면 그 번호를, 없으면 `01`을 쓰고, 이미 있으면 다음 번호로 올립니다.
 - 이미 `<타입>_<분류>_` 구조인 이름은 부위를 유지합니다(`SM_STR_room01_wall` → `SM_STR_Room01_Wall`).
 - `ifc_class`가 없으면 이전 방식의 클래스 접두사에서 분류를 추정합니다(`LT_Ceiling` → `SM_LIT_Ceiling01`, `SW_Light` → `SM_ELE_Light01`).
+- 그것도 없으면 이름 속 단어로 추정합니다. 여러 단어가 걸리면 뒤쪽 단어가 우선입니다. 못 찾으면 `ETC`입니다.
+  - `STR`: Wall, Floor, Ceiling, Slab, Roof, Column, Pillar, Beam, Stair, Railing, Partition
+  - `OPN`: Door, Window
+  - `FUR`: Chair, Table, Sofa, Couch, Bed, Desk, Shelf, Cabinet, Stool, Bench, Wardrobe, Drawer, Dresser
+  - `APP`: Fridge, Refrigerator, TV, Washer, Cooktop, Oven, Microwave, Purifier, WallPad
+  - `LIT`: Lamp, Light, Bulb, Chandelier, Pendant, Sconce, Downlight
+  - `ELE`: Switch, Outlet, Socket, Plug
+  - `HVC`: Aircon, Conditioner, Boiler, Heater, Radiator, Vent, Diffuser, Fan, Thermostat
+  - `PLB`: Toilet, Sink, Basin, Faucet, Shower, Bathtub, Tub, Valve
+  - `SNS`: Sensor, Detector
+  - `FIR`: Sprinkler, Extinguisher
+  - 예: `Ceiling` → `SM_STR_Ceiling01`, `Door.001` → `SM_OPN_Door01`, `WallLamp` → `SM_LIT_WallLamp01`
+  - 추정은 제안 이름에만 쓰입니다. 검사는 `ifc_class`와 이름의 분류 코드로 합니다.
 - 인스턴스는 한 이름을 같이 씁니다. 규칙에 맞는 인스턴스가 있으면 그 이름에 다음 `.NNN`을 붙이고(`chair copy` → `SM_FUR_Chair01.002`), 하나도 없으면 오류가 가장 적은 인스턴스(같으면 이름순)의 제안 이름을 기준으로 합니다. 예: `SM_Bench`, `SM_Bench_02`, `bench copy` → `SM_ETC_Bench01`, `SM_ETC_Bench01.001`, `SM_ETC_Bench01.002`
 
 예: `SM_Table_02` → `SM_ETC_Table02`, `LT_Living_Main`(IfcLightFixture) → `SM_LIT_LivingMain01`, `SM_FUR_Sofa` → `SM_FUR_Sofa01`
