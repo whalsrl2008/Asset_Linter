@@ -18,6 +18,13 @@ PRINCIPLED_ROLES = {
     "Emission Color": 'EMISSION',
     "Emission": 'EMISSION',
     "Alpha": 'ALPHA',
+    "Subsurface Weight": 'SUBSURFACE',
+    "Subsurface Radius": 'SUBSURFACE',
+    "Subsurface Scale": 'SUBSURFACE',
+    "Coat Weight": 'COAT',
+    "Coat Roughness": 'COAT',
+    "Coat Tint": 'COAT',
+    "Transmission Weight": 'TRANSMISSION',
 }
 
 
@@ -60,6 +67,25 @@ def _roles_downstream(socket, max_depth=12):
             elif role is None and depth < max_depth:
                 stack.extend((out, depth + 1) for out in link.to_node.outputs if out.is_linked)
     return roles
+
+
+_CHANNELS = {"Red": 0, "R": 0, "Green": 1, "G": 1, "Blue": 2, "B": 2}
+
+
+def packed_order(image_node):
+    """'ORM' or 'MRA' from which channel of a packed image feeds Metallic, or None when it can't be told."""
+    output = image_node.outputs.get("Color")
+    if output is None:
+        return None
+    for link in output.links:
+        split = link.to_node
+        if split.type not in {'SEPARATE_COLOR', 'SEPRGB'}:
+            continue
+        for socket in split.outputs:
+            if 'METALLIC' in _roles_downstream(socket):
+                channel = _CHANNELS.get(socket.name)
+                return {0: 'MRA', 2: 'ORM'}.get(channel)
+    return None
 
 
 def detect_role(image_node):

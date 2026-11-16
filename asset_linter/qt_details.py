@@ -177,8 +177,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
         if item.kind == 'SCALE':
             form.addRow("Scale", self._value(scale.text(scale.scale_of(target))))
         if item.kind not in {'FLATTEN', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE'}:
-            rule = rules.rule_for(item, s)
-            form.addRow("Expected", self._value(f"{rule.prefix}<{cv.CASE_LABELS[rule.case]}>{rule.suffix}"))
+            form.addRow("Expected", self._value(rules.expected(item, s)))
         if item.kind == 'TEXTURE':
             usage = QtWidgets.QComboBox()
             for key, label, _ in ROLE_ITEMS:

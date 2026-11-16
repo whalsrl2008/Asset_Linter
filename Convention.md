@@ -23,8 +23,116 @@ Asset Linter가 검사하는 **이름 규칙(컨벤션)**을 팀에서 설계하
 | 본문 | 고유한 이름. 대소문자 규칙(Case)으로 검사 | 대상별 `*_case` |
 | 접미사 | 텍스처의 용도 (Base Color, Normal …) | `suffix_*` (텍스처만) |
 
-본문 안에서 단어를 `_`로 나눌 수 있고, 같은 이름이 여러 개면 두 자리 번호 `_01`, `_02`를 붙입니다.
-예: `SM_Chair_01`, `LT_Living_Main`, `T_WoodOak_ORM`
+머티리얼과 텍스처는 본문 안에서 단어를 `_`로 나눌 수 있습니다. 예: `M_WoodOak`, `T_WoodOak_ORM`
+
+### 오브젝트 이름 (기본: 분류 코드)
+
+오브젝트는 기본으로 다음 구조를 씁니다(`object_categories`, 5절).
+
+```
+SM _ FUR _ Chair01            SM _ STR _ Room01 _ Wall
+│    │     └ 이름 + 번호      │    │     │        └ 부위 (선택)
+│    └ 분류 코드 (대문자 3자)  │    └ 분류  └ 이름 + 번호
+└ 에셋 타입
+```
+
+- **에셋 타입:** 오브젝트 종류별 접두사(`SM_`, `SK_` …). 메시(`SM_`·`SK_`)만 그 뒤에 분류 코드가 붙습니다.
+- **이름 + 번호:** PascalCase 이름에 번호를 붙여 씁니다. 번호 자릿수는 `number_digits`(기본 2)로 정하고 **정확히 그 자릿수**만 허용합니다. 기본이면 `Chair01`은 통과, `Chair1`·`Chair001`은 오류입니다. 오브젝트가 100개를 넘는 큰 프로젝트라면 3으로 올립니다(`Chair001`). 하나뿐이어도 번호를 붙입니다. 위치(방 이름)는 이름에 넣지 않습니다. 어느 공간에 있는지는 Hierarchy(공간 그룹)가 나타냅니다.
+- **부위:** 어떤 것에 딸린 부분일 때만 `_` 뒤에 PascalCase로 붙입니다(`_Wall`, `_Floor`, 여럿이면 `_Wall01`).
+- **인스턴스:** 메시를 공유하는 Alt+D 인스턴스는 Blender의 `.001`, `.002` 번호를 그대로 둡니다. `SM_FUR_Chair01.001`은 `SM_FUR_Chair01`의 두 번째 인스턴스로 보고 경고하지 않습니다. 인스턴스가 아닌데 `.001`이 붙으면 경고합니다.
+- 라이트·카메라·아마추어 같은 다른 타입은 분류 코드 없이 `<타입>_<이름><번호>`입니다. 예: `LGT_Living01`, `CAM_Main01`
+- 공간 계층(Empty)은 IFC 계층 접두사를 씁니다. 공간 계층의 번호는 동·층·호수처럼 **의미 있는 숫자**라서 번호는 필요하지만 자릿수는 검사하지 않습니다. 예: `BLDG_Dong101`, `LV_Floor12`, `SPC_Unit1203`, `SPC_Living01`
+
+예: `SM_FUR_Chair01`, `SM_STR_Room01_Wall`, `SM_APP_AirPurifier01`, `SM_LIT_CeilingLamp01`
+
+### 머티리얼 이름 (기본: 구조형)
+
+머티리얼은 두 종류이고, **두 번째 토막**으로 구분합니다(`material_structure`).
+
+```
+Shared (공용 재질):  M_<Type>_<MaterialName>_<Color>_<NN>_<Property>     M_Met_Painted_Yel_01_Prm
+Unique (전용 재질):  M_<CATEGORY>_<AssetName>_<Part>_<NN>_<Property>     M_FUR_Chair_Seat_01_Tex
+```
+
+- **Shared:** 텍스처가 없거나 여러 에셋이 같이 쓰는 재질입니다. 두 번째 토막이 아래 Type 코드입니다.
+- **Unique:** 특정 오브젝트 전용 텍스처가 연결된 재질입니다. 두 번째 토막이 오브젝트 분류 코드(`FUR`, `STR` …, 5절)입니다.
+- **Prefix:** Blender에서는 `M_`만 씁니다. `MI_`(Material Instance)는 엔진의 개념이라 Blender에서는 오류입니다.
+- **NN (Variant):** 항상 붙입니다. 자릿수는 오브젝트와 같은 `number_digits`(기본 2)입니다. 같은 이름의 재질이 둘이면 Blender가 `.001`을 붙이므로, 표면이 다른 재질은 번호로 구분합니다.
+- **Property:** `Prm`은 이미지 텍스처 없이 값만 조절한 재질, `Tex`는 이미지 텍스처가 연결된 재질입니다. **셰이더를 보고 자동 판정**하며, 틀리면 오류이고 Fix로 고칩니다.
+- **Unique의 AssetName:** 그 재질을 쓰는 오브젝트 이름에서 접두사·분류·번호를 뺀 것입니다(`SM_FUR_Chair01` → `Chair`). 같은 모델의 여러 오브젝트(Chair01, Chair02, 인스턴스)가 재질 하나를 같이 씁니다. 서로 다른 모델이면 이름 자체를 다르게 짓습니다(ChairOffice, ChairDining).
+  - 그 재질을 쓰는 오브젝트의 분류와 이름이 맞지 않으면 경고합니다.
+- **Unique의 Part:** 오브젝트 안에서 그 재질이 쓰이는 부분(PascalCase)입니다. 전체라면 `All`입니다.
+
+**Type** (재질의 물리적 분류)
+
+| 코드 | 분류 | 코드 | 분류 |
+|---|---|---|---|
+| `Stn` | 돌, 대리석, 벽돌 | `Gls` | 유리, 반투명 소재 |
+| `Met` | 철, 스테인리스, 알루미늄 등 금속 | `Rub` | 고무, 실리콘 |
+| `Pla` | ABS, 아크릴, PE 등 플라스틱 | `Pnt` | 도장, 코팅 |
+| `Con` | 콘크리트, 시멘트 | `Emi` | 발광(LED, 디스플레이) |
+| `Wod` | 원목, 합판, 목재 | `Cer` | 세라믹, 도기, 타일 |
+| `Fab` | 천, 직물, 메쉬 | `Lth` | 가죽, 인조가죽 |
+| | | `Ppr` | 종이, 골판지 |
+
+"기타" Type은 두지 않습니다. 분류하기 애매하면 가장 가까운 Type을 쓰고, 자주 생기면 Type을 추가합니다. 오브젝트 분류의 `ETC`와 헷갈리지 않게 하려는 것입니다.
+
+**MaterialName** (표면 상태). 목록 밖의 단어는 경고합니다.
+
+| 분류 | 단어 |
+|---|---|
+| 표면 가공·마감 | `Painted` `Polished` `Matte` `Glossy` `Brushed` `Plated` `Coated` `VarnishGlossy` `VarnishSemiGloss` `VarnishMatte` |
+| 노후화·훼손 | `Rusted` `Scratched` `Worn` `Dirty` `Peeling` |
+| 패턴·구조 | `Tiled` `Corrugated` `Checkered` `Mesh` `Pressed` `Weaved` |
+| 기본 | `Raw` `Clear` |
+
+**Color** (Shared에서는 필수)
+
+| 표기 | 색상 | 표기 | 색상 | 표기 | 색상 |
+|---|---|---|---|---|---|
+| `Red` | 빨강 | `Wht` | 흰색 | `Pnk` | 분홍 |
+| `Org` | 주황 | `Blk` | 검정 | `Prp` | 보라 |
+| `Yel` | 노랑 | `Gry` | 회색 | `Nvy` | 남색 |
+| `Grn` | 초록 | `Brn` | 갈색 | `Cyn` | 청록 |
+| `Blu` | 파랑 | `Bge` | 베이지 | `Mnt` | 민트 |
+| `Trp` | 투명 | `Ivr` | 아이보리 | `Olv` | 올리브 |
+| `Slv` | 은색 | `Khk` | 카키 | `Wne` | 와인 |
+| `Gld` | 금색 | `Cpr` | 구리색 | `Brz` | 청동색 |
+
+크롬처럼 마감을 뜻하는 것은 색이 아니라 MaterialName으로 씁니다(`M_Met_Plated_Slv_01_Prm`).
+
+### 텍스처 이름 (기본: 구조형)
+
+텍스처는 자기 머티리얼 이름에서 `M_`를 `T_`로, Property를 **MapType**으로 바꾼 이름입니다.
+
+```
+M_Met_Painted_Yel_01_Tex   →  T_Met_Painted_Yel_01_BC, T_Met_Painted_Yel_01_N
+M_FUR_Chair_Seat_01_Tex    →  T_FUR_Chair_Seat_01_BC
+```
+
+| 표기 | 종류 | 표기 | 종류 |
+|---|---|---|---|
+| `BC` | Base Color (Albedo) | `E` | Emissive |
+| `N` | Normal | `A` | Alpha (Opacity) |
+| `M` | Metallic | `SSS` | Subsurface Scattering |
+| `R` | Roughness | `CC` | Clear Coat |
+| `ORM` | Occlusion·Roughness·Metallic (R·G·B) | `TR` | Transmission |
+| `MRA` | Metallic·Roughness·AO (R·G·B) | `H` | Height (Displacement) |
+| | | `S` | Specular |
+
+- **MapType 판별:** 셰이더 연결로 용도를 판별해 이름과 대조합니다. 판별할 수 없으면 목록 안의 MapType은 모두 통과입니다.
+- **ORM과 MRA:** Separate Color에서 Metallic이 R 채널이면 `MRA`, B 채널이면 `ORM`으로 판별합니다.
+- **빠진 맵:** AO·Mask·Glossiness는 Blender Principled BSDF와 USDZ에 바로 쓰는 입력이 없어서 목록에서 뺐습니다.
+- **파일 이름:** 이미지 데이터 이름과 디스크의 **파일 이름**(확장자 제외)이 같아야 합니다. 다르면 경고만 하고, 파일 이름은 자동으로 바꾸지 않습니다.
+- **Pack 금지:** 텍스처는 `.blend`에 Pack하지 않고 프로젝트의 텍스처 폴더 파일을 참조합니다. Pack된 이미지는 경고합니다. 공유가 꼭 필요할 때만 제한적으로 Pack합니다.
+- **폴더:** 파일 경로에 `texture_folders`(기본 `03_Textures, textures`) 중 하나가 없으면 경고합니다.
+- USDZ로 내보낼 때 구워지는 텍스처도 이 규칙대로 이름이 붙습니다.
+
+### 운영 원칙
+
+- 머티리얼 이름은 짧고 명확하게 씁니다.
+- 외부에서 받은 기본 이름(`Material`, `Material.001`)은 그대로 쓰지 않습니다.
+- 멀티 머티리얼 오브젝트의 자동화 규칙은 별도 스크립트 정책으로 정합니다.
 
 ---
 
@@ -60,6 +168,8 @@ JSON 키 이름은 Save Convention으로 저장되는 파일의 키와 같습니
 | JSON 키 | 기본값 | 적용 대상 |
 |---|---|---|
 | `object_case` | `PASCAL` | 본문 Case |
+| `object_categories` | `true` | 분류 코드 구조(1절, 5절). 끄면 IFC 클래스별 접두사(`FUR_`, `LT_` …) 방식 |
+| `number_digits` | `2` | 이름 뒤 번호의 자릿수 (분류 코드 구조일 때). 정확히 이 자릿수만 허용 |
 | `prefix_mesh` | `SM_` | 일반 메시 (스태틱 메시) |
 | `prefix_skinned` | `SK_` | 아마추어로 변형되는 메시 (Armature 모디파이어 또는 아마추어 부모) |
 | `prefix_armature` | `SKEL_` | 아마추어 |
@@ -69,20 +179,24 @@ JSON 키 이름은 Save Convention으로 저장되는 파일의 키와 같습니
 | `prefix_curve` | (없음) | 커브 |
 | `prefix_other` | (없음) | 그 밖의 타입 |
 | `object_pattern` | (없음) | 추가 정규식 (6절) |
+| `floor_pattern` | `SM_STR_*_Floor*` | Hierarchy 단계의 바닥 Plane 이름 (`*`·`?` 와일드카드, 쉼표로 여러 개) |
+| `wall_pattern` | `SM_STR_*_Wall*` | 벽 메시 이름 (원점 규칙, 벽 ifc_class) |
 
 ### 3.3 머티리얼
 
 | JSON 키 | 기본값 | 설명 |
 |---|---|---|
-| `material_case` | `PASCAL` | 본문 Case |
-| `prefix_material` | `M_` | 접두사 |
+| `material_structure` | `true` | 머티리얼·텍스처 구조형 이름(1절). 끄면 아래 접두사·Case·용도 접미사만 검사 |
+| `texture_folders` | `03_Textures, textures` | 텍스처 파일이 있어야 하는 폴더 (구조형일 때) |
+| `material_case` | `PASCAL` | 본문 Case (구조형이 꺼져 있을 때) |
+| `prefix_material` | `M_` | 접두사 (구조형이 꺼져 있을 때) |
 | `material_pattern` | (없음) | 추가 정규식 |
 
 Grease Pencil 머티리얼과 다른 파일에서 링크한 머티리얼은 검사하지 않습니다.
 
 ### 3.4 텍스처
 
-텍스처는 셰이더의 Image Texture 노드가 쓰는 **이미지 데이터 이름**을 검사합니다. 디스크의 파일 이름은 바꾸지 않습니다.
+텍스처는 셰이더의 Image Texture 노드가 쓰는 **이미지 데이터 이름**을 검사합니다. 디스크의 파일 이름은 바꾸지 않습니다. 구조형(기본)에서는 1절의 MapType을 쓰고, 아래 접두사·접미사 설정은 구조형이 꺼져 있을 때만 씁니다.
 
 | JSON 키 | 기본값 | 설명 |
 |---|---|---|
@@ -98,6 +212,9 @@ Grease Pencil 머티리얼과 다른 파일에서 링크한 머티리얼은 검�
 | `suffix_alpha` | `_A` | Alpha (Opacity) |
 | `suffix_height` | `_H` | Height (Bump, Displacement) |
 | `suffix_packed` | `_ORM` | 한 이미지의 채널을 여러 용도로 나눠 쓰는 경우 |
+| `suffix_subsurface` | `_SSS` | Subsurface |
+| `suffix_coat` | `_CC` | Clear Coat |
+| `suffix_transmission` | `_TR` | Transmission |
 | `texture_pattern` | (없음) | 추가 정규식 |
 
 **용도는 셰이더 연결로 자동 판별합니다.**
@@ -105,6 +222,7 @@ Grease Pencil 머티리얼과 다른 파일에서 링크한 머티리얼은 검�
 | 연결 위치 | 판별 결과 |
 |---|---|
 | Principled BSDF의 Base Color / Normal / Roughness / Metallic / Specular IOR Level / Emission Color / Alpha | 해당 용도 |
+| Principled BSDF의 Subsurface Weight·Radius·Scale / Coat Weight·Roughness·Tint / Transmission Weight | Subsurface / Clear Coat / Transmission |
 | Normal Map 노드 | Normal |
 | Bump 노드의 Height, Displacement 노드, Material Output의 Displacement | Height |
 | Separate Color 등을 거쳐 두 가지 이상의 용도로 들어감 | Packed |
@@ -131,9 +249,35 @@ Color Ramp, Mix, Math 같은 중간 노드는 통과해서 따라갑니다. 판�
 
 ---
 
-## 5. IFC 클래스 접두사 (디지털 트윈 프로젝트)
+## 5. 분류 코드와 IFC 클래스 (디지털 트윈 프로젝트)
 
-오브젝트에 커스텀 프로퍼티 `ifc_class`가 있으면 **오브젝트 타입보다 클래스 접두사가 우선**합니다. 접두사를 정하는 우선순위는 다음과 같습니다.
+### 5.1 분류 코드 (기본, `object_categories = true`)
+
+메시 이름의 분류 코드는 커스텀 프로퍼티 `ifc_class`로 정해집니다. `ifc_class`가 없으면 아래 코드 중 아무것이나 쓸 수 있고, 코드가 없으면 `ETC`를 제안합니다. `ifc_class`가 있는데 다른 코드를 쓰면 오류입니다(예: `IfcFurniture`인데 `SM_APP_…`).
+
+| 코드 | 뜻 | `ifc_class` |
+|---|---|---|
+| `STR` | 구조·건축 | `IfcWall`, `IfcSlab`, `IfcCovering`, `IfcRailing`, `IfcSpace`(메시일 때) |
+| `OPN` | 개구부 | `IfcDoor`, `IfcWindow` |
+| `FUR` | 가구 | `IfcFurniture` |
+| `APP` | 가전 | `IfcElectricAppliance`, `IfcCommunicationsAppliance` |
+| `LIT` | 조명기구 | `IfcLightFixture` |
+| `ELE` | 전기 | `IfcElectricDistributionBoard`, `IfcSwitchingDevice`, `IfcOutlet` |
+| `HVC` | 냉난방·공조 | `IfcUnitaryEquipment`, `IfcBoiler`, `IfcUnitaryControlElement`, `IfcAirTerminal`, `IfcAirToAirHeatRecovery` |
+| `PLB` | 위생·배관 | `IfcSanitaryTerminal`, `IfcValve` |
+| `SNS` | 센서 | `IfcSensor` |
+| `FIR` | 소방 | `IfcFireSuppressionTerminal` |
+| `ETC` | 기타 | `IfcBuildingElementProxy`, `ifc_class` 없음 |
+
+조명기구 코드를 `LGT`가 아닌 `LIT`로 한 것은 Blender 라이트 오브젝트 접두사 `LGT_`와 헷갈리지 않게 하려는 것입니다.
+
+공간 계층은 분류 코드 대신 계층 접두사를 씁니다: `IfcProject` → `PRJ_`, `IfcSite` → `SITE_`, `IfcBuilding` → `BLDG_`, `IfcBuildingStorey` → `LV_`, `IfcSpace` → `SPC_`. Hierarchy 단계가 만드는 공간 Empty는 바닥 Plane 이름에서 이름 부분을 가져옵니다(`SM_STR_Living01_Floor` → `SPC_Living01`).
+
+> 분류 코드 표는 코드(`asset_linter/rules.py`의 `CATEGORIES`, `IFC_CATEGORIES`)에 고정되어 있고, JSON 프리셋에는 들어가지 않습니다.
+
+### 5.2 IFC 클래스별 접두사 (`object_categories = false`)
+
+이전 방식입니다. 오브젝트에 커스텀 프로퍼티 `ifc_class`가 있으면 **오브젝트 타입보다 클래스 접두사가 우선**합니다. 접두사를 정하는 우선순위는 다음과 같습니다.
 
 ```
 1. ifc_class 값이 아래 표에 있으면 → 그 클래스의 접두사
@@ -152,7 +296,7 @@ Color Ramp, Mix, Math 같은 중간 노드는 통과해서 따라갑니다. 판�
 
 > 현재 이 표는 코드(`asset_linter/rules.py`의 `IFC_PREFIXES`)에 고정되어 있고, JSON 프리셋에는 들어가지 않습니다. 클래스를 추가하거나 접두사를 바꾸려면 이 표를 수정해야 합니다.
 
-클래스를 쓰는 프로젝트의 본문은 보통 `<실>_<설명>[_<번호>]` 형식입니다. 예: `LT_Living_Main`, `SNS_Kitchen_Gas`, `WAL_Ext_01`
+이 방식의 본문은 보통 `<실>_<설명>[_<번호>]` 형식입니다. 예: `LT_Living_Main`, `SNS_Kitchen_Gas`, `WAL_Ext_01`. 이 방식을 쓸 때는 `floor_pattern`·`wall_pattern`도 `SLB_*`·`WAL_*`로 바꿔 주세요.
 
 ---
 
@@ -182,7 +326,16 @@ Color Ramp, Mix, Math 같은 중간 노드는 통과해서 따라갑니다. 판�
 5. 같은 이름이 이미 있으면 `_01`, `_02`를 붙입니다.
 6. 한글처럼 영문으로 바꿀 수 없는 이름은 메시 데이터 이름이나 파일 이름으로 대신합니다. 이 경우 **제안을 그대로 쓰지 말고 직접 이름을 지어야** 합니다.
 
-예: `wood_floor_nor_gl_4k.png` → `T_WoodFloor_N`, `sm_table.001` → `SM_Table`, `ORM_metal` → `T_Metal_ORM`
+예: `wood_floor_nor_gl_4k.png` → `T_WoodFloor_N`, `ORM_metal` → `T_Metal_ORM`
+
+오브젝트(분류 코드 방식)는 이렇게 만듭니다.
+
+- 알려진 접두사(분류 코드 포함)를 떼고 남은 단어를 PascalCase로 붙인 뒤 번호를 붙입니다. 이름 끝에 번호가 있으면 그 번호를, 없으면 `01`을 쓰고, 이미 있으면 다음 번호로 올립니다.
+- 이미 `<타입>_<분류>_` 구조인 이름은 부위를 유지합니다(`SM_STR_room01_wall` → `SM_STR_Room01_Wall`).
+- `ifc_class`가 없으면 이전 방식의 클래스 접두사에서 분류를 추정합니다(`LT_Ceiling` → `SM_LIT_Ceiling01`, `SW_Light` → `SM_ELE_Light01`).
+- 인스턴스는 한 이름을 같이 씁니다. 규칙에 맞는 인스턴스가 있으면 그 이름에 다음 `.NNN`을 붙이고(`chair copy` → `SM_FUR_Chair01.002`), 하나도 없으면 오류가 가장 적은 인스턴스(같으면 이름순)의 제안 이름을 기준으로 합니다. 예: `SM_Bench`, `SM_Bench_02`, `bench copy` → `SM_ETC_Bench01`, `SM_ETC_Bench01.001`, `SM_ETC_Bench01.002`
+
+예: `SM_Table_02` → `SM_ETC_Table02`, `LT_Living_Main`(IfcLightFixture) → `SM_LIT_LivingMain01`, `SM_FUR_Sofa` → `SM_FUR_Sofa01`
 
 ---
 
@@ -207,6 +360,8 @@ Save Convention으로 저장되는 기본값 그대로입니다. 필요한 키�
   "ascii_only": true,
   "forbid_numbered": true,
   "object_case": "PASCAL",
+  "object_categories": true,
+  "number_digits": 2,
   "prefix_mesh": "SM_",
   "prefix_skinned": "SK_",
   "prefix_armature": "SKEL_",
@@ -216,6 +371,8 @@ Save Convention으로 저장되는 기본값 그대로입니다. 필요한 키�
   "prefix_curve": "",
   "prefix_other": "",
   "object_pattern": "",
+  "material_structure": true,
+  "texture_folders": "03_Textures, textures",
   "material_case": "PASCAL",
   "prefix_material": "M_",
   "material_pattern": "",
@@ -231,6 +388,9 @@ Save Convention으로 저장되는 기본값 그대로입니다. 필요한 키�
   "suffix_alpha": "_A",
   "suffix_height": "_H",
   "suffix_packed": "_ORM",
+  "suffix_subsurface": "_SSS",
+  "suffix_coat": "_CC",
+  "suffix_transmission": "_TR",
   "texture_pattern": ""
 }
 ```

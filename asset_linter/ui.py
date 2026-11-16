@@ -142,8 +142,7 @@ def _details(layout, state, s):
             sub.operator("asset_linter.origin_auto", icon='LOOP_BACK')
         sub.label(text="Or click a point on its box in the sheet window's preview", icon='INFO')
     else:
-        rule = rules.rule_for(item, s)
-        expected = f"{rule.prefix}<{cv.CASE_LABELS[rule.case]}>{rule.suffix}"
+        expected = rules.expected(item, s)
         col.label(text=f"Expected: {expected}", icon='INFO')
 
     if evaluation.issues:
@@ -264,6 +263,10 @@ class _ConventionPanel(_LinterPanel):
         box.label(text="Objects", icon='OBJECT_DATA')
         col = box.column()
         col.prop(s, "object_case")
+        col.prop(s, "object_categories")
+        sub = col.row()
+        sub.active = s.object_categories
+        sub.prop(s, "number_digits")
         for prop in ("prefix_mesh", "prefix_skinned", "prefix_armature", "prefix_light",
                      "prefix_camera", "prefix_empty", "prefix_curve", "prefix_other"):
             col.prop(s, prop)
@@ -279,6 +282,8 @@ class _ConventionPanel(_LinterPanel):
         box = layout.box()
         box.label(text="Materials", icon='MATERIAL')
         col = box.column()
+        col.prop(s, "material_structure")
+        col.prop(s, "texture_folders")
         col.prop(s, "material_case")
         col.prop(s, "prefix_material")
         col.prop(s, "material_pattern")

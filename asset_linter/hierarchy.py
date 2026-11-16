@@ -105,9 +105,12 @@ def plane_below(obj, floor_planes):
 
 # MARK: groups
 
-def group_name(plane, s, prefixes):
-    """SPC_<body>: the plane's name without its prefix, Blender numbering or the pattern's fixed start."""
-    body = cv.NUMBERED_RE.sub("", plane.name)
+def group_name(plane, s, prefixes, body=None):
+    """SPC_<body>: the plane's name without its prefix, Blender numbering or the pattern's fixed start
+    (or the body given)."""
+    if body is not None:
+        prefixes = ()
+    body = cv.NUMBERED_RE.sub("", plane.name) if body is None else body
     for prefix in sorted((p for p in prefixes if p), key=len, reverse=True):
         if body.startswith(prefix):
             body = body[len(prefix):]

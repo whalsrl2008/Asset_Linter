@@ -1,6 +1,6 @@
 # Asset Linter (Blender)
 
-씬의 오브젝트 / 머티리얼 / 셰이더 텍스처 이름을 네이밍 컨벤션에 맞는지 검사하고, 하나씩 넘겨 보면서 고치는 Blender 확장(Extension)입니다. Blender 4.2+ (5.1에서 테스트).
+씬의 오브젝트 / 머티리얼 / 셰이더 텍스처 이름을 네이밍 컨벤션에 맞는지 검사하고, 하나씩 넘겨 보면서 고치는 Blender 확장(Extension)입니다. Blender 4.2+ (5.0 / 5.1 / 5.2에서 테스트).
 
 ## 설치
 
@@ -8,7 +8,7 @@
 
 | 플랫폼 | 패키지 | 비고 |
 |---|---|---|
-| Windows (x64) | `dist/asset_linter-0.3.0-windows_x64.zip` | Windows 11 + Blender 5.1 / 5.0에서 확인 |
+| Windows (x64) | `dist/asset_linter-0.3.0-windows_x64.zip` | Windows 11 + Blender 5.2 / 5.1 / 5.0에서 확인 |
 | macOS (Apple Silicon) | `dist/asset_linter-0.3.0-macos_arm64.zip` | macOS 14 이상 |
 
 패키지 다시 만들기 (`asset_linter/wheels`의 wheel을 플랫폼별로 나눠 담음):
@@ -53,18 +53,18 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
    **Origin 단계:**
    - **원점 규칙:** 바닥 물체는 바운딩박스 아랫면 중심, 벽 물체는 벽과 닿는 옆면 중심, 천장 물체는 윗면 중심에 원점이 있어야 합니다. 각 축 크기의 1% 이내면 통과입니다.
      - 설치 위치는 커스텀 프로퍼티 `mount`(`floor` / `wall` / `ceiling`)로 정합니다. 없으면 원점이 놓인 면으로 추정합니다. 어느 면에도 없으면, 옆면이 벽에서 0.5 m 안이면 벽 물체로, 아니면 바닥 물체로 봅니다. Qt 상세 패널의 **Mount**에서 바꿀 수 있습니다.
-     - 벽 물체는 컨벤션의 **Walls** 패턴(기본 `WAL_*`) 메시 중 0.5 m 안에서 가장 가까운 벽에 닿는 옆면을 씁니다. 근처에 벽이 없으면 아무 옆면 중심이나 통과입니다.
+     - 벽 물체는 컨벤션의 **Walls** 패턴(기본 `SM_STR_*_Wall*`) 메시 중 0.5 m 안에서 가장 가까운 벽에 닿는 옆면을 씁니다. 근처에 벽이 없으면 아무 옆면 중심이나 통과입니다.
      - **Fix**는 원점을 그 면 중심으로 옮깁니다. 메시와 자식은 제자리에 있고, 같은 데이터를 쓰는 인스턴스도 함께 옮겨집니다.
    - **직접 지정:** Qt 시트에서 항목을 고르면 미리보기에 바운딩박스와 스냅 포인트 27개(꼭짓점, 모서리 중점, 면 중심, 박스 중심)가 보입니다. 점에 커서를 올리면 주황색으로 강조되고, 클릭하면 원점이 그 점으로 옮겨집니다. 초록 점은 지금 원점, 파란 점선 원은 mount 규칙이 원하는 위치입니다. 박스 뒤에 가려진 점은 흐리게 그려지고, 겹치면 보이는 점이 우선입니다.
      - 직접 지정한 원점은 메시 데이터의 커스텀 프로퍼티 `origin_manual`로 표시되어 인스턴스끼리 공유하고, mount 규칙 검사에서 빠져 항상 통과입니다. 상세 패널(또는 Blender 패널)의 **Back to Auto**로 다시 규칙 검사를 받게 합니다. 원점은 그대로 있고, Fix를 눌러야 규칙 위치로 옮겨집니다.
    - 원점을 옮기면 다시 스캔해서 Hierarchy 단계의 바닥 판정에 바로 반영됩니다.
 
    **Hierarchy 단계:**
-   - 컨벤션의 **Floor Planes** 패턴(기본 `SLB_*`, `*`·`?` 와일드카드, 쉼표로 여러 개)과 이름이 맞는 메시가 바닥 Plane입니다. 맞는 Plane이 없으면 이 단계는 비어 있습니다.
+   - 컨벤션의 **Floor Planes** 패턴(기본 `SM_STR_*_Floor*`, `*`·`?` 와일드카드, 쉼표로 여러 개)과 이름이 맞는 메시가 바닥 Plane입니다. 맞는 Plane이 없으면 이 단계는 비어 있습니다.
    - 오브젝트는 **원점 바로 아래에 있는 가장 가까운 Plane**에 속합니다. 위에서 봤을 때 원점이 Plane 안에 있어야 하고, 위층 Plane이 있으면 그 아래 천장 물체는 아래층에 속합니다. 그래서 원점이 규칙에 맞지 않는 오브젝트는 "Origin 단계에서 먼저 고치라"는 경고만 뜨고 묶지 않습니다.
    - 자기 지오메트리가 없는 오브젝트(Empty 등)는 원점 규칙 대신, 원점이 자식들의 바닥 면적 밖에 있는지만 봅니다.
    - 벽 메시는 공간에 넣지 않고, 이 단계에 따로 한 줄씩 나와 `ifc_class`가 없으면 **Set**으로 `IfcWall`을 넣습니다.
-   - **Group**은 Plane마다 `SPC_<Plane 본문>` Empty를 만들고(`ifc_class = IfcSpace`, 예: `SLB_Living` → `SPC_Living`), Plane과 그 위 오브젝트를 넣습니다. `ifc_class`가 없는 Plane에는 `IfcSlab`을 넣어서, Objects 단계에서 `SLB_` 이름이 규칙에 맞게 됩니다(벽의 `IfcWall` → `WAL_`도 같음). 위치는 그대로이고, 이미 부모가 있는 오브젝트는 최상위만 옮깁니다. Plane에 부모(예: 층)가 있으면 Empty가 그 자리를 이어받습니다.
+   - **Group**은 Plane마다 `SPC_<Plane 이름>` Empty를 만들고(`ifc_class = IfcSpace`, 예: `SM_STR_Living01_Floor` → `SPC_Living01`), Plane과 그 위 오브젝트를 넣습니다. `ifc_class`가 없는 Plane에는 `IfcSlab`을 넣어서, Objects 단계에서 분류 코드 `STR`과 맞게 됩니다(벽의 `IfcWall`도 `STR`). 위치는 그대로이고, 이미 부모가 있는 오브젝트는 최상위만 옮깁니다. Plane에 부모(예: 층)가 있으면 Empty가 그 자리를 이어받습니다.
    - 모두 경고라서 다음 단계로 넘어가는 것을 막지 않습니다.
 
    **Front 단계:**
@@ -164,11 +164,13 @@ Export 단계에는 오류가 없습니다. 위 경우 모두 내보낼 수는 �
 
 | 대상 | 기본 규칙 |
 |---|---|
-| 오브젝트 | 타입별 접두사 `SM_` 스태틱 메시, `SK_` 아마추어로 변형되는 메시, `SKEL_` 아마추어, `LGT_` 라이트, `CAM_` 카메라 + PascalCase 본문 |
-| 머티리얼 | `M_` + PascalCase |
-| 텍스처 | `T_` + PascalCase + 용도 접미사 |
+| 오브젝트 | 메시: `<타입>_<분류>_<이름><번호>[_<부위>]` (예: `SM_FUR_Chair01`, `SM_STR_Room01_Wall`, `SM_APP_AirPurifier01`). 분류 코드(`STR`·`OPN`·`FUR`·`APP`·`LIT`·`ELE`·`HVC`·`PLB`·`SNS`·`FIR`·`ETC`)는 `ifc_class`를 따릅니다. 다른 타입: `<타입>_<이름><번호>` (`LGT_Living01`). 번호는 필수이고 자릿수는 **Number Digits**(기본 2, 정확히 그 자릿수)로 정합니다. 공간 계층(`BLDG_Dong101`, `LV_Floor12`, `SPC_Unit1203`)의 번호는 의미 있는 숫자라 자릿수를 검사하지 않습니다. Alt+D 인스턴스의 `.001`은 허용합니다. 자세한 규칙은 Convention.md 1·5절 |
+| 머티리얼 | Shared `M_<Type>_<MaterialName>_<Color>_<NN>_<Prm|Tex>` (예: `M_Met_Painted_Yel_01_Prm`), Unique `M_<분류>_<AssetName>_<Part>_<NN>_<Prm|Tex>` (예: `M_FUR_Chair_Seat_01_Tex`). Prm/Tex는 셰이더의 이미지 텍스처 유무로 자동 판정. `MI_`는 Blender에서 쓰지 않음 |
+| 텍스처 | 머티리얼 이름의 `M_`→`T_`, Property→MapType (예: `T_Met_Painted_Yel_01_BC`). MapType은 셰이더 연결로 판별(`BC` `N` `M` `R` `ORM` `MRA` `E` `A` `SSS` `CC` `TR` `H` `S`). 파일 이름이 이미지 이름과 같은지, Pack 여부, `03_Textures`·`textures` 폴더 안인지도 검사 |
 
-텍스처 용도는 노드 연결을 따라가 자동 감지합니다 (Principled BSDF 입력, Normal Map, Bump, Displacement 등). 여러 채널에 쓰이면 Packed(`_ORM`)로 봅니다. 감지가 틀리면 상세 박스의 **Usage**에서 직접 바꿀 수 있습니다.
+텍스처 용도는 노드 연결을 따라가 자동 감지합니다 (Principled BSDF 입력, Normal Map, Bump, Displacement 등). 여러 채널에 쓰이면 Packed로 보고, Separate Color에서 Metallic이 어느 채널인지로 `ORM`/`MRA`를 가립니다. 감지가 틀리면 상세 박스의 **Usage**에서 직접 바꿀 수 있습니다.
+
+머티리얼 **Structured Names**를 끄면 이전 방식(`M_`/`T_` + PascalCase + 아래 용도 접미사)으로 검사합니다.
 
 | 용도 | 접미사 | 용도 | 접미사 |
 |---|---|---|---|
@@ -178,9 +180,9 @@ Export 단계에는 오류가 없습니다. 위 경우 모두 내보낼 수는 �
 | Metallic | `_M` | Packed | `_ORM` |
 | Specular | `_S` | | |
 
-공통 검사: 한글 등 비ASCII 문자, 공백, 허용되지 않는 문자, Blender 자동 번호(`.001`), 텍스처 이름의 파일 확장자, 최대 길이, 대상별 선택 정규식.
+공통 검사: 한글 등 비ASCII 문자, 공백, 허용되지 않는 문자, Blender 자동 번호(`.001`, 인스턴스는 제외), 텍스처 이름의 파일 확장자, 최대 길이, 대상별 선택 정규식.
 
-제안 이름은 기존 이름에서 접두사·`.001`·확장자·용도 단어(`diff`, `nor`, `4k` 등)를 걷어내고 규칙대로 다시 조립하며, 이름이 겹치면 `_01`, `_02`를 붙입니다. 예: `wood_floor_nor_gl_4k.png` → `T_WoodFloor_N`.
+제안 이름은 기존 이름에서 알 수 있는 것을 살려 규칙대로 다시 조립합니다. 머티리얼은 이름의 단어(`wood` → `Wod`, `red` → `Red`)와 셰이더 색상으로 Type·Color를 추정하고, Type을 알 수 없으면 쓰는 오브젝트의 분류로 Unique 이름을 만듭니다(둘 다 안 되면 제안 없음). 텍스처는 머티리얼 이름 + 셰이더에서 판별한 MapType입니다. 예: `wood_oak` → `M_Wod_Raw_Brn_01_Prm`, `wood_floor_nor_4k.png` → `T_Wod_Polished_Brn_01_N`.
 
 컨벤션은 씬에 저장되고, **Save / Load Convention**으로 JSON 파일로 팀과 공유할 수 있습니다. **Export Sheet (CSV)**로 결과를 내보낼 수 있습니다.
 

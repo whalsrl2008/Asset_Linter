@@ -30,7 +30,7 @@ QTableView { font-size: 8pt; }
 QHeaderView::section { padding: 3px 8px; font-size: 8pt; font-weight: bold; }
 QTableView::item { padding: 0 6px; }
 QPushButton { padding: 4px 12px; }
-QPushButton#step { padding: 6px 6px; }
+QPushButton#step { padding: 6px 3px; }
 QPushButton#step:checked, QPushButton#view:checked { background-color: #346792; border-color: #4A8FC7; color: white; }
 QPushButton#view { padding: 4px 8px; }
 QPushButton#next { font-weight: bold; }

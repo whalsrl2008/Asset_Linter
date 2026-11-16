@@ -35,8 +35,17 @@ def _image(name):
     return image
 
 
+def _legacy_names():
+    """The tests written for one prefix per IFC class (FUR_, LT_ ...) and the SLB_ / WAL_ patterns."""
+    s = bpy.context.scene.asset_linter_conv
+    s.object_categories = False
+    s.material_structure = False
+    s.floor_pattern, s.wall_pattern = "SLB_*", "WAL_*"
+
+
 def build_scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    _legacy_names()
     scene = bpy.context.scene
 
     def mesh_object(name):
@@ -140,6 +149,7 @@ def test_export_objects():
     import csv
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    _legacy_names()
     scene = bpy.context.scene
 
     def add(name, ifc_class, parent=None, data=None, location=(0, 0, 0)):
@@ -187,6 +197,7 @@ def test_export_objects():
 def _flatten_scene():
     """One cube per shader setup; returns {name: material}."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    _legacy_names()
     image = bpy.data.images.new("T_Flat_D", 8, 8)
     image.filepath_raw = os.path.join(bpy.app.tempdir, "T_Flat_D.png")
     image.file_format = 'PNG'
@@ -426,6 +437,7 @@ def test_bake_export():
     from pxr import Usd, UsdShade
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    _legacy_names()
     scene = bpy.context.scene
     size = 32
     rng = np.random.default_rng(7)
@@ -596,6 +608,7 @@ def test_isolate():
 def test_hierarchy():
     from mathutils import Vector
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    _legacy_names()
     scene = bpy.context.scene
     state, s = scene.asset_linter, scene.asset_linter_conv
     from mathutils import Vector
@@ -701,6 +714,7 @@ def test_hierarchy():
 
 def test_origin():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    _legacy_names()
     scene = bpy.context.scene
     s = scene.asset_linter_conv
     from mathutils import Vector
@@ -807,6 +821,7 @@ def test_origin():
 
 def test_front():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    _legacy_names()
     scene = bpy.context.scene
     state, s = scene.asset_linter, scene.asset_linter_conv
     from mathutils import Vector
@@ -982,15 +997,15 @@ def test_guid():
         scene.collection.objects.link(obj)
         return obj
 
-    keep = cube("SM_Keep")
+    keep = cube("SM_ETC_Keep01")
     keep[guid.KEY] = "1AbCdEfGhIjKlMnOpQrStU"
-    copy = cube("SM_Keep_Copy")
+    copy = cube("SM_ETC_KeepCopy01")
     copy[guid.KEY] = "1AbCdEfGhIjKlMnOpQrStU"  # Shift+D copied the custom property
     bad = cube("bad name")
     assert bpy.ops.asset_linter.scan() == {'FINISHED'}
     assert guid.KEY not in bad  # an error is left (the name): no GUIDs yet
 
-    bad.name = "SM_Good"
+    bad.name = "SM_ETC_Good01"
     assert bpy.ops.asset_linter.scan() == {'FINISHED'}
     values = [o[guid.KEY] for o in (keep, copy, bad)]
     assert values[0] == "1AbCdEfGhIjKlMnOpQrStU", values  # kept: the first by name
@@ -1000,10 +1015,238 @@ def test_guid():
     assert [o[guid.KEY] for o in (keep, copy, bad)] == values
 
 
+def test_categories():
+    """The default convention: <type>_<CATEGORY>_<Name><NN>[_<Part>]."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+    from asset_linter import hierarchy, origin
+
+    def obj(name, ifc=None, data=None, kind='MESH'):
+        if kind == 'MESH' and data is None:
+            data = bpy.data.meshes.new(name)
+            data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        elif kind == 'LIGHT':
+            data = bpy.data.lights.new(name, 'POINT')
+        o = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(o)
+        if ifc:
+            o["ifc_class"] = ifc
+        return o
+
+    chair = obj("SM_FUR_Chair01", "IfcFurniture")
+    twin = obj("SM_FUR_Chair01.001", "IfcFurniture", chair.data)  # an Alt+D instance
+    copy = obj("chair copy", None, chair.data)
+    obj("SM_STR_Room01_Wall")
+    obj("SM_APP_AirPurifier01", "IfcElectricAppliance")
+    obj("LGT_Living01", kind='LIGHT')
+    space = obj("SPC_Living01", "IfcSpace", kind='EMPTY')
+    no_number = obj("SM_FUR_Sofa", "IfcFurniture")
+    wrong = obj("SM_APP_Desk01", "IfcFurniture")
+    missing = obj("SM_Bed01")
+    unknown = obj("SM_XYZ_Lamp01")
+    table = obj("SM_FUR_Table01.001", "IfcFurniture")  # numbered but no instance
+    legacy = obj("LT_Living_Main", "IfcLightFixture")
+    plain = obj("SM_Table_02")
+    part = obj("SM_STR_hall01_ceiling")
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
+
+    def ev(o):
+        return rules.evaluate(rows[o.name] if not isinstance(o, str) else rows[o], s)
+
+    for name in ("SM_FUR_Chair01", "SM_FUR_Chair01.001", "SM_STR_Room01_Wall", "SM_APP_AirPurifier01",
+                 "LGT_Living01", "SPC_Living01"):
+        assert ev(name).status == cv.OK, (name, ev(name).issues)
+    assert "2-digit number" in ev(no_number).issues[0][1], ev(no_number).issues
+    assert ev(wrong).issues[0][1] == "Category APP does not match ifc_class IfcFurniture (FUR)", ev(wrong).issues
+    assert "Missing category code" in ev(missing).issues[0][1], ev(missing).issues
+    assert "Missing category code" in ev(unknown).issues[0][1], ev(unknown).issues
+    assert ev(table).status == cv.WARNING  # '.001' without an instance is still flagged
+
+    # Suggestions: the instance takes the instance name, the rest are rebuilt with a number.
+    assert ev(copy).suggestion == "SM_FUR_Chair01.002", ev(copy).suggestion
+    assert ev(no_number).suggestion == "SM_FUR_Sofa01"
+    assert ev(wrong).suggestion == "SM_FUR_Desk01", ev(wrong).suggestion
+    assert ev(missing).suggestion == "SM_ETC_Bed01", ev(missing).suggestion
+    assert ev(legacy).suggestion == "SM_LIT_LivingMain01", ev(legacy).suggestion
+    assert ev(plain).suggestion == "SM_ETC_Table02", ev(plain).suggestion
+    assert ev(part).suggestion == "SM_STR_Hall01_Ceiling", ev(part).suggestion
+    assert rules.expected(rows["SM_FUR_Chair01"], s) == "SM_FUR_<Name><NN>[_<Part>]"
+
+    # The number has exactly the set number of digits (2 by default, more for larger projects).
+    long_number = obj("SM_FUR_Stool100", "IfcFurniture")
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
+    assert "2-digit number" in ev(long_number).issues[0][1], ev(long_number).issues
+    s.number_digits = 3
+    assert ev(long_number).status == cv.OK and ev(chair).status == cv.ERROR
+    assert ev(no_number).suggestion == "SM_FUR_Sofa001", ev(no_number).suggestion
+    assert rules.expected(rows["SM_FUR_Stool100"], s) == "SM_FUR_<Name><NNN>[_<Part>]"
+    s.number_digits = 2
+    # The spatial levels' numbers carry meaning (building 101, floor 12, unit 1203): any digits pass.
+    for name, ifc in (("BLDG_Dong101", "IfcBuilding"), ("LV_Floor12", "IfcBuildingStorey"),
+                      ("SPC_Unit1203", "IfcSpace"), ("SPC_Living1", "IfcSpace")):
+        spatial = obj(name, ifc, kind='EMPTY')
+        assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+        rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
+        assert ev(spatial).status == cv.OK, (name, ev(spatial).issues)
+    assert rules.expected(rows["SPC_Unit1203"], s) == "SPC_<Name><number>[_<Part>]"
+    unnumbered = obj("SPC_Lobby", "IfcSpace", kind='EMPTY')
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
+    assert "e.g. Unit1203" in ev(unnumbered).issues[0][1] and ev(unnumbered).suggestion == "SPC_Lobby01"
+
+    # Instances none of which follows the convention yet: one name for all of them after Apply.
+    bench = obj("SM_Bench")
+    obj("SM_Bench_02", data=bench.data)
+    obj("bench copy", data=bench.data)
+    lamp = obj("LT_Ceiling")  # an old per-class prefix tells the category
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
+    assert ev(lamp).suggestion == "SM_LIT_Ceiling01", ev(lamp).suggestion
+    state.stage = 'OBJECTS'
+    for name in ("SM_Bench", "SM_Bench_02", "bench copy"):
+        assert rules.apply_fix(rows[name], s)
+    names = sorted(o.name for o in bpy.data.objects if o.data == bench.data)
+    assert names == ["SM_ETC_Bench01", "SM_ETC_Bench01.001", "SM_ETC_Bench01.002"], names
+    assert all(rules.evaluate(i, s).status == cv.OK for i in state.items
+               if i.kind == 'OBJECT' and i.obj.data == bench.data)
+
+    # The default floor and wall patterns follow the convention; the space takes the plane's name.
+    floor = obj("SM_STR_Living01_Floor")
+    wall = obj("SM_STR_Living01_Wall01")
+    assert hierarchy.is_plane(floor, s) and hierarchy.is_wall(wall, s) and not hierarchy.is_plane(wall, s)
+    assert origin.walls(s) == [wall] or wall in origin.walls(s)
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    plane_row = next(i for i in state.items if i.kind == 'PLACE' and i.is_plane)
+    assert rules.space_name(plane_row, s) == "SPC_Living01", rules.space_name(plane_row, s)
+
+
+def test_materials():
+    """The default material and texture convention: Shared / Unique names, Prm / Tex, map types, files."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+
+    def material(name, color=(0.8, 0.8, 0.8, 1), textures=()):
+        mat = bpy.data.materials.new(name)
+        if bpy.app.version < (5, 0, 0):
+            mat.use_nodes = True
+        tree = mat.node_tree
+        bsdf = next(n for n in tree.nodes if n.type == 'BSDF_PRINCIPLED')
+        bsdf.inputs["Base Color"].default_value = color
+        for image, target in textures:
+            node = tree.nodes.new("ShaderNodeTexImage")
+            node.image = image
+            if target == 'NORMAL':
+                normal = tree.nodes.new("ShaderNodeNormalMap")
+                tree.links.new(node.outputs["Color"], normal.inputs["Color"])
+                tree.links.new(normal.outputs["Normal"], bsdf.inputs["Normal"])
+            elif target == 'MRA':  # metallic in red, roughness in green
+                split = tree.nodes.new("ShaderNodeSeparateColor")
+                tree.links.new(node.outputs["Color"], split.inputs["Color"])
+                tree.links.new(split.outputs["Red"], bsdf.inputs["Metallic"])
+                tree.links.new(split.outputs["Green"], bsdf.inputs["Roughness"])
+            else:
+                tree.links.new(node.outputs["Color"], bsdf.inputs[target])
+        return mat
+
+    def mesh_object(name, *materials):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        for mat in materials:
+            mesh.materials.append(mat)
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        return obj
+
+    image = bpy.data.images.new
+    seat_bc = image("T_FUR_Chair_Seat_01_BC", 4, 4)
+    seat_n = image("chair_nrm", 4, 4)
+    packed = image("T_FUR_Chair_Seat_01_ORM", 4, 4)
+    seat = material("M_FUR_Chair_Seat_01_Tex", textures=[(seat_bc, "Base Color"), (seat_n, 'NORMAL'),
+                                                        (packed, 'MRA')])
+    good = material("M_Met_Painted_Yel_01_Prm")
+    material("M_Met_Painted_Yel_01_Tex.001")  # numbered: kept apart from the checks below
+    wrong_prop = material("M_Met_Painted_Red_01_Tex")
+    instance = material("MI_Met_Painted_Yel_01_Prm")
+    no_color = material("M_Met_Brushed_01_Prm", (0.62, 0.62, 0.65, 1))
+    unknown_name = material("M_Met_Shiny_Yel_01_Prm")
+    unknown_color = material("M_Met_Painted_Xyz_01_Prm")
+    short_number = material("M_Met_Painted_Yel_1_Prm")
+    wrong_case = material("M_met_Painted_Yel_01_Prm")
+    old_etc = material("M_Etc_Raw_Gry_01_Prm")
+    legacy = material("wood_oak", (0.25, 0.1, 0.03, 1))
+    unnamed = material("Material.002")
+    sofa_tex = image("sofa_diffuse", 4, 4)
+    sofa_mat = material("Material.003", textures=[(sofa_tex, "Base Color")])
+    fan_mat = material("M_FUR_Fan_All_01_Prm")
+    mesh_object("SM_FUR_Chair01", seat, good, wrong_prop, instance, no_color, unknown_name, unknown_color,
+                short_number, wrong_case, old_etc, legacy, unnamed)
+    mesh_object("SM_FUR_Sofa01", sofa_mat)
+    mesh_object("SM_APP_Fan01", fan_mat)
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    mats = {i.mat.name: i for i in state.items if i.kind == 'MATERIAL'}
+    texs = {i.image.name: i for i in state.items if i.kind == 'TEXTURE'}
+
+    def ev(name, rows=None):
+        return rules.evaluate((rows or mats)[name], s)
+
+    assert ev("M_FUR_Chair_Seat_01_Tex").status == cv.OK, ev("M_FUR_Chair_Seat_01_Tex").issues
+    assert ev("M_Met_Painted_Yel_01_Prm").status == cv.OK, ev("M_Met_Painted_Yel_01_Prm").issues
+    assert "should end in _Prm" in ev(wrong_prop.name).issues[0][1]
+    assert ev(wrong_prop.name).suggestion == "M_Met_Painted_Red_01_Prm"
+    assert ev(instance.name).issues[-1][1].startswith("MI_ (Material Instance)")
+    assert "Should be M_<Type>" in ev(no_color.name).issues[0][1]
+    assert ev(no_color.name).suggestion == "M_Met_Brushed_Slv_01_Prm", ev(no_color.name).suggestion
+    assert ev(unknown_name.name).status == cv.WARNING and "Unknown MaterialName" in ev(unknown_name.name).issues[0][1]
+    assert "Unknown color 'Xyz'" in ev(unknown_color.name).issues[0][1]
+    assert "Variant number should have 2 digits" in ev(short_number.name).issues[0][1]
+    assert "did you mean Met?" in ev(wrong_case.name).issues[0][1]
+    assert ev(wrong_case.name).suggestion == "M_Met_Painted_Yel_02_Prm", ev(wrong_case.name).suggestion  # 01 taken
+    assert "neither a Type" in ev(old_etc.name).issues[0][1]  # Etc is no Type any more
+    assert ev(legacy.name).suggestion == "M_Wod_Raw_Brn_01_Prm", ev(legacy.name).suggestion
+    assert ev(unnamed.name).suggestion == ""  # nothing tells shared or unique
+    assert ev(sofa_mat.name).suggestion == "M_FUR_Sofa_All_01_Tex", ev(sofa_mat.name).suggestion
+    fan = [m for _, m in ev(fan_mat.name).issues]
+    assert fan == ["Used by APP objects, not FUR", "No object named Fan uses it (used by SM_APP_Fan01)"] or         fan == ["Used by APP objects, not FUR"], fan
+
+    # Textures follow their material, with the map type the shader use asks for.
+    assert ev("T_FUR_Chair_Seat_01_BC", texs).status == cv.OK, ev("T_FUR_Chair_Seat_01_BC", texs).issues
+    assert ev("chair_nrm", texs).suggestion == "T_FUR_Chair_Seat_01_N", ev("chair_nrm", texs).suggestion
+    mra = ev("T_FUR_Chair_Seat_01_ORM", texs)  # metallic in the red channel: MRA, not ORM
+    assert "should end in _MRA" in mra.issues[0][1] and mra.suggestion == "T_FUR_Chair_Seat_01_MRA", mra
+    assert rules.expected(texs["chair_nrm"], s) == "T_<its material's parts>_<MapType>"
+
+    # Renaming the material first keeps its textures' suggestions (they follow the new name).
+    rules.apply_fix(mats[legacy.name], s)
+    assert legacy.name == "M_Wod_Raw_Brn_01_Prm"
+    seat.name = "M_FUR_Chair_Back_01_Tex"
+    assert ev("chair_nrm", texs).suggestion == "T_FUR_Chair_Back_01_N", ev("chair_nrm", texs).suggestion
+    seat.name = "M_FUR_Chair_Seat_01_Tex"
+
+    # Files: name, packing and folder.
+    seat_bc.source = 'FILE'
+    seat_bc.filepath = "C:/project/elsewhere/seat_color.png"
+    issues = [m for _, m in ev("T_FUR_Chair_Seat_01_BC", texs).issues]
+    assert "File name 'seat_color.png' differs from the image name" in issues, issues
+    assert "Not in a texture folder (03_Textures, textures)" in issues, issues
+    seat_bc.filepath = "C:/project/03_Textures/T_FUR_Chair_Seat_01_BC.png"
+    assert ev("T_FUR_Chair_Seat_01_BC", texs).status == cv.OK, ev("T_FUR_Chair_Seat_01_BC", texs).issues
+    sofa_tex.filepath_raw = os.path.join(bpy.app.tempdir, "sofa_diffuse.png")
+    sofa_tex.file_format = 'PNG'
+    sofa_tex.save()
+    sofa_tex.source = 'FILE'
+    sofa_tex.pack()
+    assert sofa_tex.packed_file is not None
+    assert any("Packed into the .blend" in m for _, m in ev("sofa_diffuse", texs).issues)
+
+
 asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
-             test_hierarchy, test_origin, test_front, test_scale, test_guid):
+             test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials):
     try:
         test()
         print(f"PASS {test.__name__}")

@@ -49,6 +49,9 @@ ROLE_ITEMS = [
     ('ALPHA', "Alpha", ""),
     ('HEIGHT', "Height", "Bump / displacement"),
     ('PACKED', "Packed", "Several channels packed into one image (e.g. ORM)"),
+    ('SUBSURFACE', "Subsurface", "Subsurface scattering"),
+    ('COAT', "Clear Coat", ""),
+    ('TRANSMISSION', "Transmission", ""),
 ]
 ROLE_LABELS = {key: label for key, label, _ in ROLE_ITEMS}
 
@@ -78,6 +81,17 @@ class ASSETLINTER_Conventions(PropertyGroup):
                                   description="Flag Blender's automatic duplicate numbering")
 
     object_case: _case('PASCAL')
+    object_categories: BoolProperty(
+        name="Category Codes", default=True,
+        description="Mesh names as <type>_<CATEGORY>_<Name><NN>[_<Part>] (SM_FUR_Chair01, SM_STR_Room01_Wall), "
+                    "the category following ifc_class; other objects as <type>_<Name><NN>. "
+                    "Off: one prefix per IFC class (FUR_, LT_ ...)",
+    )
+    number_digits: IntProperty(
+        name="Number Digits", default=2, min=1, max=6,
+        description="Digits in the number after an object's name (2: Chair01, 3: Chair001 for larger projects); "
+                    "exactly this many",
+    )
     prefix_mesh: StringProperty(name="Static Mesh", default="SM_")
     prefix_skinned: StringProperty(name="Skinned Mesh", default="SK_",
                                    description="Mesh deformed by an armature")
@@ -89,11 +103,11 @@ class ASSETLINTER_Conventions(PropertyGroup):
     prefix_other: StringProperty(name="Other", default="")
     object_pattern: _pattern()
     floor_pattern: StringProperty(
-        name="Floor Planes", default="SLB_*",
+        name="Floor Planes", default="SM_STR_*_Floor*",
         description="Names of the planes objects stand on, with * and ? wildcards; separate several with commas",
     )
     wall_pattern: StringProperty(
-        name="Walls", default="WAL_*",
+        name="Walls", default="SM_STR_*_Wall*",
         description="Names of the wall meshes; a wall object's origin belongs on the side touching the nearest one",
     )
     front_axis: EnumProperty(
@@ -101,6 +115,17 @@ class ASSETLINTER_Conventions(PropertyGroup):
         description="Local axis every model's front faces after the Front step",
     )
 
+    material_structure: BoolProperty(
+        name="Structured Names", default=True,
+        description="Materials as M_<Type>_<MaterialName>_<Color>_<NN>_<Prm|Tex> (shared) or "
+                    "M_<CATEGORY>_<AssetName>_<Part>_<NN>_<Prm|Tex> (unique), textures as T_<material parts>_<MapType>. "
+                    "Off: prefix, case and usage suffix only",
+    )
+    texture_folders: StringProperty(
+        name="Texture Folders", default="03_Textures, textures",
+        description="Image files are expected inside one of these folders (comma separated); "
+                    "with Structured Names on",
+    )
     material_case: _case('PASCAL')
     prefix_material: StringProperty(name="Prefix", default="M_")
     material_pattern: _pattern()
@@ -118,6 +143,9 @@ class ASSETLINTER_Conventions(PropertyGroup):
     suffix_alpha: StringProperty(name="Alpha", default="_A")
     suffix_height: StringProperty(name="Height", default="_H")
     suffix_packed: StringProperty(name="Packed", default="_ORM")
+    suffix_subsurface: StringProperty(name="Subsurface", default="_SSS")
+    suffix_coat: StringProperty(name="Clear Coat", default="_CC")
+    suffix_transmission: StringProperty(name="Transmission", default="_TR")
     texture_pattern: _pattern()
 
 

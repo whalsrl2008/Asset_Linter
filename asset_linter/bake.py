@@ -16,7 +16,7 @@ import tempfile
 import bpy
 
 from . import conventions as cv
-from . import flatten, rules
+from . import flatten, matconv, rules
 
 
 def plans(materials):
@@ -41,6 +41,13 @@ def _plane(scene):
 
 
 def _image_name(material, plan, s, taken):
+    if s.material_structure:
+        # The texture follows its material: M_Met_Painted_Yel_01_Tex -> T_Met_Painted_Yel_01_BC.
+        stem = matconv.stem_of(material.name, rules.CATEGORIES)
+        code = matconv.MAP_TYPES.get(plan.role, (None,))[0]
+        name = f"{matconv.TEXTURE_PREFIX}{stem}_{code}" if stem and code else None
+        if name and name not in taken and name not in bpy.data.images:
+            return name
     rule = cv.Rule(s.prefix_texture, rules.texture_suffix(s, plan.role), s.texture_case)
     return cv.suggest(material.name, rule, strip_prefixes=[s.prefix_material], fallback="Baked",
                       is_taken=lambda name: name in taken or name in bpy.data.images)

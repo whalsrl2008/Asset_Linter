@@ -66,33 +66,41 @@ def mesh(name, primitive, location, mat=None, **kwargs):
 
 
 # Textures ---------------------------------------------------------------
-t_wood_d = image("T_Wood_D", (0.45, 0.28, 0.12, 1))       # OK
-wood_nor = image("wood_nor_4k.png", (0.5, 0.5, 1, 1))      # extension + no prefix -> T_Wood_N
-fabric_diff = image("Fabric Diffuse.jpg", (0.7, 0.1, 0.1, 1))  # space + extension -> T_Fabric_D
-fabric_rough = image("rough", (0.6, 0.6, 0.6, 1))          # role from Roughness input -> T_Rough_R
-metal_orm = image("ORM_metal", (0.3, 0.8, 0.9, 1))         # packed into Roughness + Metallic -> _ORM
-t_metal_n = image("T_Metal_N", (0.5, 0.5, 1, 1))           # OK
-brick_disp = image("brick_disp.png", (0.5, 0.5, 0.5, 1))   # height via Displacement -> T_Brick_H
-brick_col = image("T_Brick_Normal", (0.6, 0.25, 0.2, 1))   # wrong suffix: used as Base Color
+t_wood_d = image("T_Wod_Raw_Brn_01_BC", (0.45, 0.28, 0.12, 1))  # OK
+wood_nor = image("wood_nor_4k.png", (0.5, 0.5, 1, 1))      # extension, no prefix -> T_Wod_Raw_Brn_01_N
+fabric_diff = image("Fabric Diffuse.jpg", (0.7, 0.1, 0.1, 1))  # space, extension
+fabric_rough = image("rough", (0.6, 0.6, 0.6, 1))          # no prefix, no map type
+metal_orm = image("ORM_metal", (0.3, 0.8, 0.9, 1))         # packed -> T_Met_Brushed_Slv_01_ORM
+t_metal_n = image("T_Met_Brushed_Slv_01_N", (0.5, 0.5, 1, 1))  # OK
+brick_disp = image("brick_disp.png", (0.5, 0.5, 0.5, 1))   # height via Displacement -> T_Stn_Raw_Red_01_H
+brick_col = image("T_Stn_Raw_Red_01_N", (0.6, 0.25, 0.2, 1))  # wrong map type: used as Base Color
 
 # Materials --------------------------------------------------------------
-m_wood = material("M_Wood", [(t_wood_d, "Base Color"), (wood_nor, 'NORMAL')])        # OK name
+m_wood = material("M_Wod_Raw_Brn_01_Tex", [(t_wood_d, "Base Color"), (wood_nor, 'NORMAL')])  # OK name
 fabric = material("fabric red", [(fabric_diff, "Base Color"), (fabric_rough, "Roughness")])
-metal = material("M_metal", [(metal_orm, 'PACKED'), (t_metal_n, 'NORMAL')])          # case
-brick = material("Material.001", [(brick_col, "Base Color"), (brick_disp, 'HEIGHT')])
+metal = material("M_Met_Brushed_Slv_01_Tex", [(metal_orm, 'PACKED'), (t_metal_n, 'NORMAL')])  # OK
+brick = material("M_Stn_Raw_Red_01_Prm", [(brick_col, "Base Color"), (brick_disp, 'HEIGHT')])  # uses textures: _Tex
 glass = material("유리")                                                             # Korean
 glass.diffuse_color = (0.6, 0.9, 1.0, 0.4)
 
 # Objects ----------------------------------------------------------------
 ops = bpy.ops.mesh
-mesh("SM_Chair", ops.primitive_cube_add, (0, 0, 0.5), m_wood, size=1)               # OK
+chair = mesh("SM_FUR_Chair01", ops.primitive_cube_add, (0, 0, 0.5), m_wood, size=1)  # OK
+twin = bpy.data.objects.new("SM_FUR_Chair01.001", chair.data)                        # OK: Alt+D instance
+scene.collection.objects.link(twin)
+twin.location = (0, 1.5, 0.5)
+copy = bpy.data.objects.new("chair copy", chair.data)                                # instance, bad name
+scene.collection.objects.link(copy)
+copy.location = (0, -1.5, 0.5)
 mesh("sm_table.001", ops.primitive_cube_add, (3, 0, 0.4), m_wood, size=1.4)
 mesh("의자", ops.primitive_cube_add, (-3, 0, 0.5), fabric, size=1)
 mesh("Lamp Shade", ops.primitive_cone_add, (0, 3, 1), fabric)
 mesh("SM_bookShelf", ops.primitive_cube_add, (3, 3, 1), brick, size=2)
 mesh("Cube", ops.primitive_cube_add, (-3, 3, 0.5), metal, size=1)
-mesh("SM_Window", ops.primitive_plane_add, (0, -3, 1), glass, rotation=(math.pi / 2, 0, 0))
-mesh("SM_Pillar", ops.primitive_cylinder_add, (-3, -3, 1.5), brick, depth=3, radius=0.3)  # OK
+mesh("SM_OPN_Window", ops.primitive_plane_add, (0, -3, 1), glass, rotation=(math.pi / 2, 0, 0))  # no number
+mesh("SM_STR_Pillar01", ops.primitive_cylinder_add, (-3, -3, 1.5), brick, depth=3, radius=0.3)  # OK
+stool = mesh("SM_APP_Stool01", ops.primitive_cylinder_add, (1.5, -3, 0.3), m_wood, depth=0.6, radius=0.2)
+stool["ifc_class"] = "IfcFurniture"                                                  # category should be FUR
 
 bpy.ops.object.armature_add(location=(6, 0, 0))
 rig = bpy.context.active_object
@@ -104,7 +112,7 @@ mesh("SK_Robot", ops.primitive_cube_add, (6, 3, 0.5), metal, size=1)            
 bpy.ops.object.light_add(type='SUN', location=(4, -4, 6))
 bpy.context.active_object.name = "Light"
 bpy.ops.object.light_add(type='POINT', location=(-2, 2, 3))
-bpy.context.active_object.name = "LGT_Fill"                                          # OK
+bpy.context.active_object.name = "LGT_Fill01"                                        # OK
 bpy.ops.object.camera_add(location=(10, -10, 7), rotation=(math.radians(63), 0, math.radians(45)))
 scene.camera = bpy.context.active_object
 bpy.context.active_object.name = "Camera"
@@ -112,7 +120,7 @@ bpy.ops.object.empty_add(location=(0, 0, 0))
 bpy.context.active_object.name = "root"                                              # case
 
 # Hidden object, to see how focusing reports it
-hidden = mesh("SM_HiddenProp", ops.primitive_cube_add, (-6, 0, 0.5), m_wood, size=0.5)
+hidden = mesh("SM_ETC_HiddenProp01", ops.primitive_cube_add, (-6, 0, 0.5), m_wood, size=0.5)
 hidden.hide_set(True)
 
 bpy.ops.object.select_all(action='DESELECT')
