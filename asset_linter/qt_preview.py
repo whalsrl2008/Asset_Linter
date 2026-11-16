@@ -50,7 +50,7 @@ def temporary_window_open():
     while that window sets up its GPU context crashed Blender 5.1 (GLStateManager::texture_bind)."""
     for window in bpy.context.window_manager.windows:
         screen = window.screen
-        if screen is not None and (screen.is_temporary or any(a.type == 'FILE_BROWSER' for a in screen.areas)):
+        if screen is not None and screen.is_temporary:
             return True
     return False
 
