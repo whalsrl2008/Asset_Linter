@@ -117,9 +117,23 @@ def open_window():
     if _window is None:
         _window = qt_sheet_ui.SheetWindow()
         qt_sheet_ui.install_handlers(_window)
-    blender_qt.register_window(_window, unique=True)
+    blender_qt.register_window(_window, unique=True, on_close=_closed)
     _window.refresh()
     return _window
+
+
+def _closed(window):
+    """blender-qt deletes a managed window once it closes, so the next open builds a new one."""
+    global _window
+    from . import qt_sheet_ui
+
+    qt_sheet_ui.remove_handlers()
+    try:
+        window.preview.free()
+    except RuntimeError:
+        pass  # the Qt object was already destroyed
+    if _window is window:
+        _window = None
 
 
 def shutdown():
