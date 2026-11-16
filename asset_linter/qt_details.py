@@ -4,11 +4,12 @@ import bpy
 from PySide6 import QtCore, QtWidgets
 
 from . import conventions as cv
-from . import flatten, front, navigation, operators, origin, rules, scanner
+from . import flatten, front, navigation, operators, origin, rules, scale, scanner
 from .properties import OBJECT_KINDS, ROLE_ITEMS
 
 KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader (export check)",
-               'PLACE': "Placement (hierarchy)", 'FRONT': "Front"}
+               'PLACE': "Placement (hierarchy)", 'FRONT': "Front", 'ORIGIN': "Origin",
+               'SCALE': "Scale"}
 STATUS_LABELS = {cv.OK: "OK", cv.WARNING: "Warning", cv.ERROR: "Error"}
 _SIMPLE_TYPES = (str, int, float, bool)
 
@@ -142,16 +143,21 @@ class DetailsPanel(QtWidgets.QScrollArea):
             row = QtWidgets.QHBoxLayout()
             suggestion = self._value(evaluation.suggestion)
             suggestion.setObjectName("suggestion")
-            fixes_origin = evaluation.suggestion.startswith("Move origin")
-            apply = QtWidgets.QPushButton(("Fix" if fixes_origin else "Set" if item.is_wall else "Group")
+            fixes = item.kind in {'FRONT', 'ORIGIN', 'SCALE'}
+            apply = QtWidgets.QPushButton("Fix" if fixes else ("Set" if item.is_wall else "Group")
                                           if placement else "Apply")
             if item.kind == 'FRONT':
-                apply.setText("Fix")
                 apply.setToolTip("Turn the mesh so that side faces the front axis; nothing moves on screen")
                 apply.clicked.connect(self._fix_front)
+            elif item.kind == 'ORIGIN':
+                apply.setToolTip("Move the origin without moving the mesh (instances follow)")
+                apply.clicked.connect(self._fix_origin)
+            elif item.kind == 'SCALE':
+                apply.setToolTip("Scale the data and set the object back to 1, 1, 1; nothing moves on screen "
+                                 "(instances follow)")
+                apply.clicked.connect(self._fix_scale)
             elif placement:
-                apply.setToolTip("Move the origin without moving the mesh (instances follow), then group "
-                                 "under the floor plane's space" if fixes_origin else
+                apply.setToolTip("Set ifc_class = IfcWall" if item.is_wall else
                                  "Put the floor plane and this object under the space empty (created when missing)")
                 apply.clicked.connect(self._group)
             else:
@@ -159,16 +165,18 @@ class DetailsPanel(QtWidgets.QScrollArea):
                 apply.clicked.connect(lambda: self._rename(evaluation.suggestion))
             row.addWidget(suggestion, 1)
             row.addWidget(apply)
-            form.addRow(("Fix" if fixes_origin else "Set" if item.is_wall else "Group under") if placement
-                        else "Fix" if item.kind == 'FRONT' else "Suggestion", row)
+            form.addRow("Fix" if fixes else ("Set" if item.is_wall else "Group under") if placement
+                        else "Suggestion", row)
         if placement and not item.is_wall:
             form.addRow("Floor plane", self._value(item.used_in or "None below the origin"))
-            if not item.is_plane and not item.is_wall:
-                self._mount_row(form, target, s)
 
+        if item.kind == 'ORIGIN':
+            self._origin_rows(form, target, s)
         if item.kind == 'FRONT':
             self._front_rows(form, target, s)
-        if item.kind not in {'FLATTEN', 'PLACE', 'FRONT'}:
+        if item.kind == 'SCALE':
+            form.addRow("Scale", self._value(scale.text(scale.scale_of(target))))
+        if item.kind not in {'FLATTEN', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE'}:
             rule = rules.rule_for(item, s)
             form.addRow("Expected", self._value(f"{rule.prefix}<{cv.CASE_LABELS[rule.case]}>{rule.suffix}"))
         if item.kind == 'TEXTURE':
@@ -192,6 +200,9 @@ class DetailsPanel(QtWidgets.QScrollArea):
             form.addRow("Issues", box)
         else:
             form.addRow("Issues", self._value(f"Front faces {s.front_axis}" if item.kind == 'FRONT'
+                                              else "Set by hand" if item.kind == 'ORIGIN' and origin.is_manual(target)
+                                              else "Where its mount puts it" if item.kind == 'ORIGIN'
+                                              else "Scale 1, 1, 1" if item.kind == 'SCALE'
                                               else "Wall, not grouped into a space" if item.is_wall
                                               else "Grouped" if placement and item.used_in
                                               else "Not on a floor plane" if placement
@@ -241,6 +252,58 @@ class DetailsPanel(QtWidgets.QScrollArea):
                 del obj[origin.MOUNT_KEY]
             bpy.ops.ed.undo_push(message="Asset Linter: Mount")
         self.on_change(f"Mount: {mount or 'auto'}")
+
+    def _origin_rows(self, form, obj, s):
+        self._mount_row(form, obj, s)
+        rule = origin.check(obj, s)
+        if rule is None:
+            return
+        key = origin.current_point(obj)
+        where = origin.point_name(key) if key else "not on a snap point"
+        if rule.manual:
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(self._value(f"Set by hand · {where}"), 1)
+            auto = QtWidgets.QPushButton("Back to Auto")
+            auto.setToolTip("Let the mount rule check this origin again; it stays where it is until you fix it")
+            auto.clicked.connect(self._origin_auto)
+            row.addWidget(auto)
+            form.addRow("Origin", row)
+        else:
+            form.addRow("Origin", self._value(where))
+        hint = self._value("Click a point on the box in the preview to set the origin by hand")
+        hint.setObjectName("hint")
+        form.addRow(hint)
+
+    def _origin_auto(self):
+        obj = self._target()
+        if obj is None:
+            return
+        with bpy.context.temp_override(**self.override()):
+            origin.set_auto(obj)
+            bpy.ops.ed.undo_push(message="Asset Linter: Origin Auto")
+        self.on_change(f"Origin of {obj.data.name}: checked by its mount again")
+
+    def _fix_scale(self):
+        scene = bpy.context.scene
+        state = scene.asset_linter
+        if not 0 <= self.index < len(state.items):
+            return
+        with bpy.context.temp_override(**self.override()):
+            if rules.apply_fix(state.items[self.index], scene.asset_linter_conv):
+                operators.rescan_keeping_stage(bpy.context, state)
+                bpy.ops.ed.undo_push(message="Asset Linter: Apply Scale")
+        self.on_change("Scale applied")
+
+    def _fix_origin(self):
+        scene = bpy.context.scene
+        state = scene.asset_linter
+        if not 0 <= self.index < len(state.items):
+            return
+        with bpy.context.temp_override(**self.override()):
+            if rules.apply_fix(state.items[self.index], scene.asset_linter_conv):
+                operators.rescan_keeping_stage(bpy.context, state)
+                bpy.ops.ed.undo_push(message="Asset Linter: Fix Origin")
+        self.on_change("Origin moved")
 
     def _front_rows(self, form, obj, s):
         current = front.current_face(obj, s)

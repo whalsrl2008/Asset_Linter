@@ -7,6 +7,10 @@
 The mount comes from the custom property "mount" (floor / wall / ceiling). Without it, the face the origin
 already sits on tells the mount. An origin on no face at all is a wall object when one of its sides touches
 a wall, otherwise a floor object.
+
+A person can also put the origin on any of the 27 snap points of the box (corners, edge middles, face
+centers, the center) by hand. The data is then marked "origin_manual", shared by every instance, and the
+rule leaves it alone until it is set back to automatic.
 """
 
 from typing import NamedTuple
@@ -17,6 +21,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 MOUNT_KEY = "mount"
+MANUAL_KEY = "origin_manual"
 MOUNTS = ("floor", "wall", "ceiling")
 GEOMETRY_TYPES = {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META'}
 # How far a side face may be from a wall to count as touching it (m).
@@ -33,6 +38,7 @@ class Result(NamedTuple):
     target: Vector  # local position where the origin belongs, or None when the rule cannot be checked
     ok: bool
     note: str  # what the target is, for messages
+    manual: bool = False  # set by hand: always ok
 
 
 def applies(obj):
@@ -109,13 +115,15 @@ def check(obj, s):
         return None
     mount = str(obj.get(MOUNT_KEY, "")).lower()
     key = (obj.name, mount, tuple(tuple(row) for row in obj.matrix_world), obj.data.name,
-           tuple(tuple(c) for c in obj.bound_box), s.wall_pattern)
+           tuple(tuple(c) for c in obj.bound_box), s.wall_pattern, is_manual(obj))
     cached = _cache.get(key)
     if cached is not None:
         return cached
     if len(_cache) > 4096:
         _cache.clear()
     result = _check(obj, s, mount)
+    if is_manual(obj):
+        result = result._replace(ok=True, manual=True)
     _cache[key] = result
     return result
 
@@ -151,15 +159,72 @@ def message(result):
     return f"Origin should be at the center of the {result.note} ({how} object)"
 
 
-def fix(obj, result):
-    """Move the origin to the target without moving the geometry, children or other instances."""
+def is_manual(obj):
+    return obj.data is not None and bool(obj.data.get(MANUAL_KEY))
+
+
+# MARK: snap points
+
+def point(low, high, key):
+    """Local position of a snap point; key is (i, j, k), each 0 = low end, 1 = middle, 2 = high end."""
+    return Vector(tuple((low[a], (low[a] + high[a]) / 2, high[a])[key[a]] for a in range(3)))
+
+
+POINT_KEYS = tuple((i, j, k) for k in range(3) for j in range(3) for i in range(3))
+
+
+def point_name(key):
+    i, j, k = key
+    if key == (1, 1, 1):
+        return "box center"
+    level = ("bottom", "middle", "top")[k]
+    sides = " ".join(f"{('-', '', '+')[n]}{axis}" for n, axis in ((i, "X"), (j, "Y")) if n != 1)
+    if not sides:
+        return f"{level} center"
+    return f"{level} {sides} {'corner' if i != 1 and j != 1 else 'edge'}"
+
+
+def point_at(low, high, position):
+    """Key of the snap point at a local position, or None."""
+    return next((key for key in POINT_KEYS if _near(position, point(low, high, key), low, high)), None)
+
+
+def current_point(obj):
+    low, high = box(obj)
+    return point_at(low, high, Vector())
+
+
+# MARK: moving the origin
+
+def _move(obj, target):
+    """Move the origin to the local target without moving the geometry, children or other instances."""
     data = obj.data
-    data.transform(Matrix.Translation(-result.target))
+    data.transform(Matrix.Translation(-target))
     if isinstance(data, bpy.types.Mesh):
         data.update()
     for user in [o for o in bpy.data.objects if o.data == data]:
         # The object moves by the offset in its own axes; its children are held in place.
-        user.matrix_basis = user.matrix_basis @ Matrix.Translation(result.target)
+        user.matrix_basis = user.matrix_basis @ Matrix.Translation(target)
         for child in user.children:
-            child.matrix_parent_inverse = Matrix.Translation(-result.target) @ child.matrix_parent_inverse
+            child.matrix_parent_inverse = Matrix.Translation(-target) @ child.matrix_parent_inverse
+    _cache.clear()
+
+
+def fix(obj, result):
+    """Move the origin where the rule puts it."""
+    _move(obj, result.target)
+
+
+def set_point(obj, key):
+    """Put the origin on a snap point by hand; the rule no longer checks it."""
+    low, high = box(obj)
+    _move(obj, point(low, high, key))
+    obj.data[MANUAL_KEY] = True
+    _cache.clear()
+
+
+def set_auto(obj):
+    """Back to the rule (the origin stays where it is until the rule's fix moves it)."""
+    if obj.data is not None and MANUAL_KEY in obj.data:
+        del obj.data[MANUAL_KEY]
     _cache.clear()

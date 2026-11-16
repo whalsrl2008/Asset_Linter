@@ -153,7 +153,7 @@ def _instance_key(obj):
 
 
 def _add_placement(context, state, objects):
-    """Step 1 rows: every wall, every floor plane, then every object that could stand on one."""
+    """Hierarchy rows: every wall, every floor plane, then every object that could stand on one."""
     s = context.scene.asset_linter_conv
     # Walls are listed for their ifc_class only; they stay out of the spaces.
     for wall in origin.walls(s, objects):
@@ -189,13 +189,28 @@ def _add_placement(context, state, objects):
 def _scan(context, state):
     objects, materials, textures = collect(context, state.scope)
     state.items.clear()
-    _add_placement(context, state, objects)
     shared = {}
     for obj in objects:
         key = _instance_key(obj)
         if key:
             shared[key] = shared.get(key, 0) + 1
     s = context.scene.asset_linter_conv
+    # Scale and origin rows come first and their number only changes with the objects, so fixing one and
+    # scanning again keeps the active row in place.
+    for obj in objects:
+        item = state.items.add()
+        item.kind = 'SCALE'
+        item.obj = obj
+        item.instance_key = _instance_key(obj)
+        item.instances = shared.get(item.instance_key, 1)
+    for obj in objects:
+        if front.applies(obj, s):
+            item = state.items.add()
+            item.kind = 'ORIGIN'
+            item.obj = obj
+            item.instance_key = _instance_key(obj)
+            item.instances = shared.get(item.instance_key, 1)
+    _add_placement(context, state, objects)
     for obj in objects:
         if front.applies(obj, s):
             item = state.items.add()

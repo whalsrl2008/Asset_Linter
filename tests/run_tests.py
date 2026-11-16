@@ -358,6 +358,64 @@ def test_flatten():
     assert not os.path.exists(path) and state.stage == 'OBJECTS'
     assert bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path, export_anyway=True) == {'FINISHED'}
     assert os.path.getsize(path) > 0
+    _test_export_limits(path)
+
+
+def _test_export_limits(path):
+    """Limit to Selected / Visible: only those objects end up in the file, the selection is put back."""
+    from pxr import Usd
+
+    def exported(**limits):
+        if os.path.exists(path):
+            os.remove(path)
+        assert bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path, export_anyway=True,
+                                                **limits) == {'FINISHED'}
+        stage = Usd.Stage.Open(path)  # kept alive while traversing
+        names = {prim.GetName() for prim in stage.Traverse() if prim.GetTypeName() == "Mesh"}
+        del stage
+        return {name for name in names if name in bpy.data.meshes}  # meshes are named after their data
+
+    objects = [obj for obj in bpy.context.view_layer.objects if obj.type == 'MESH']
+    assert len(objects) >= 3, objects
+    first, second, hidden = objects[:3]
+    # A hidden object cannot be selected in Blender, so the hidden one is left unselected.
+    for obj in bpy.context.view_layer.objects:
+        obj.select_set(obj in (first, second))
+    bpy.context.view_layer.objects.active = first
+    hidden.hide_set(True)
+    every = exported()
+    assert {first.data.name, second.data.name, hidden.data.name} <= every, every
+    assert exported(selected_only=True) == {first.data.name, second.data.name}
+    visible = exported(visible_only=True)
+    assert hidden.data.name not in visible and visible == every - {hidden.data.name}, visible
+    assert exported(selected_only=True, visible_only=True) == {first.data.name, second.data.name}
+    # The selection, the active object and the hidden state are as before.
+    assert {obj for obj in bpy.context.view_layer.objects if obj.select_get()} == {first, second}
+    assert bpy.context.view_layer.objects.active == first and hidden.hide_get()
+    hidden.hide_set(False)
+
+    # IFC properties go in by default and stay out when unchecked; the addon's own marks never go in.
+    first["ifc_class"], first["ifc_guid"], first["device_id"], first["mount"] = "IfcFurniture", "x" * 22, "z:1", "wall"
+    first.data["front_axis"], first.data["origin_manual"] = "-Y", True
+
+    def user_properties(**options):
+        if os.path.exists(path):
+            os.remove(path)
+        assert bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path, export_anyway=True,
+                                                **options) == {'FINISHED'}
+        stage = Usd.Stage.Open(path)
+        names = {a.GetName().split(":")[-1] for p in stage.Traverse() for a in p.GetAttributes()
+                 if a.GetName().startswith("userProperties:")}
+        del stage
+        return names
+
+    names = user_properties()
+    assert {"ifc_class", "ifc_guid", "device_id"} <= names, names
+    assert not names & {"mount", "front_axis", "origin_manual"}, names
+    names = user_properties(ifc_properties=False)
+    assert "device_id" in names and not names & {"ifc_class", "ifc_guid", "mount", "front_axis"}, names
+    # Everything is back in the file afterwards.
+    assert first["ifc_class"] == "IfcFurniture" and first["mount"] == "wall" and first.data["origin_manual"]
 
 
 def test_bake_export():
@@ -598,9 +656,19 @@ def test_hierarchy():
     counts = {i.obj.name: i.instances for i in state.items if i.kind == 'OBJECT'}
     assert counts["SM_Chair"] == counts["SM_Chair_02"] == counts["SM_Chair_03"] == 3 and counts["SM_Table"] == 1
 
-    state.stage = 'HIERARCHY'
+    # Grouping leaves the stray alone: its origin is fixed in the Origin step first.
+    assert "Origin step" in rules.evaluate(place["SM_Stray"], s).issues[0][1]
+    assert not rules.evaluate(place["SM_Stray"], s).suggestion
+
     before = {obj.name: obj.matrix_world.copy() for obj in scene.objects if obj != stray}
     stray_points = [stray.matrix_world @ v.co for v in stray.data.vertices]
+    state.stage = 'ORIGIN'
+    origins = {i.obj.name: rules.evaluate(i, s).status for i in state.items if i.kind == 'ORIGIN'}
+    assert "SLB_Living" not in origins and origins["SM_Stray"] == cv.WARNING, origins
+    assert [name for name, status in origins.items() if status != cv.OK] == ["SM_Stray"], origins
+    assert bpy.ops.asset_linter.apply_suggestion('EXEC_DEFAULT', mode='VISIBLE') == {'FINISHED'}
+    assert state.stage == 'ORIGIN'
+    state.stage = 'HIERARCHY'
     assert bpy.ops.asset_linter.apply_suggestion('EXEC_DEFAULT', mode='VISIBLE') == {'FINISHED'}
     assert state.stage == 'HIERARCHY'
     space = bpy.data.objects["SPC_Living"]
@@ -713,6 +781,29 @@ def test_origin():
     s.wall_pattern = ""
     assert origin.check(switch, s).ok
 
+    # By hand: the origin goes to a snap point, the geometry and the other instance stay put, and the rule
+    # passes it whatever the mount says.
+    assert origin.point_name((1, 1, 0)) == "bottom center" and origin.point_name((1, 1, 1)) == "box center"
+    assert origin.point_name((0, 2, 2)) == "top -X +Y corner" and origin.point_name((2, 1, 1)) == "middle +X edge"
+    points = {o.name: world_points(o) for o in (chair, twin, child)}
+    origin.set_point(chair, (0, 0, 2))  # top -X -Y corner
+    bpy.context.view_layer.update()
+    for obj in (chair, twin, child):
+        assert all((a - b).length < 1e-5 for a, b in zip(world_points(obj), points[obj.name])), obj.name
+    assert (chair.matrix_world.translation - Vector((1.8, 1.9, 0.8))).length < 1e-5, chair.matrix_world.translation
+    assert origin.current_point(chair) == (0, 0, 2) and origin.current_point(twin) == (0, 0, 2)
+    result = origin.check(twin, s)
+    assert result.ok and result.manual and origin.is_manual(twin)
+    scanner.scan(bpy.context, scene.asset_linter)
+    row = next(i for i in scene.asset_linter.items if i.kind == 'ORIGIN' and i.obj == chair)
+    assert rules.evaluate(row, s).status == "OK" and not rules.apply_fix(row, s)
+    assert rules.info_text(row).startswith("Set by hand · top -X -Y corner"), rules.info_text(row)
+    # Back to automatic: the rule checks it again and its fix moves it back to the bottom center.
+    origin.set_auto(chair)
+    assert not origin.check(chair, s).ok and rules.apply_fix(row, s)
+    bpy.context.view_layer.update()
+    assert origin.current_point(chair) == (1, 1, 0) and origin.check(twin, s).ok
+
 
 def test_front():
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -796,10 +887,123 @@ def place_item(state, name):
     return next(i for i in state.items if i.kind == 'PLACE' and i.obj.name == name)
 
 
+def test_scale():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+    from mathutils import Vector
+    from asset_linter import operators, rules, scale
+
+    def cube(name, data=None):
+        if data is None:
+            data = bpy.data.meshes.new(name)
+            data.from_pydata([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)], [],
+                             [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+        obj = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(obj)
+        return obj
+
+    def world(obj):
+        return [obj.matrix_world @ v.co for v in obj.data.vertices]
+
+    plain = cube("SM_Plain")
+    big = cube("SM_Big")
+    big.location, big.rotation_euler, big.scale = (1, 2, 0), (0, 0, 0.5), (2, 3, 0.5)
+    twin = cube("SM_Big_02", big.data)
+    twin.location, twin.scale = (5, 0, 0), (2, 3, 0.5)
+    child = cube("SM_Child")
+    child.parent = big
+    child.location = (0.5, 0, 1)
+    mirror = cube("SM_Mirror")
+    mirror.scale = (-1, 1, 1)
+    odd = cube("SM_Odd")
+    odd.scale = (2, 2, 2)
+    odd_twin = cube("SM_Odd_02", odd.data)  # same data, scale 1: cannot be applied to one mesh
+    empty = bpy.data.objects.new("GRP_Empty", None)
+    scene.collection.objects.link(empty)
+    empty.scale = (3, 3, 3)
+    empty.empty_display_size = 1
+    bpy.context.view_layer.update()
+
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    assert state.stage == 'SCALE'  # scale errors come first
+    rows = {i.obj.name: i for i in state.items if i.kind == 'SCALE'}
+    status = {name: rules.evaluate(item, s).status for name, item in rows.items()}
+    assert status["SM_Plain"] == cv.OK and status["SM_Odd_02"] == cv.OK
+    assert all(status[n] == cv.ERROR for n in ("SM_Big", "SM_Big_02", "SM_Mirror", "SM_Odd", "GRP_Empty")), status
+    assert "mirrored" in rules.evaluate(rows["SM_Mirror"], s).issues[0][1]
+    assert rules.evaluate(rows["SM_Odd"], s).suggestion == ""  # instances at different scales
+
+    # The export refuses while a scale error is left.
+    path = os.path.join(bpy.app.tempdir, "scaled.usdz")
+    try:
+        bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path)
+        raise AssertionError("export should be refused while scales have errors")
+    except RuntimeError as error:
+        assert "(Scale" in str(error), error
+
+    points = {o.name: world(o) for o in (big, twin, child, mirror)}
+    normal = mirror.matrix_world.to_3x3() @ mirror.data.polygons[0].normal
+    empty_matrix = empty.matrix_world.copy()
+    state.stage = 'SCALE'
+    assert bpy.ops.asset_linter.apply_suggestion('EXEC_DEFAULT', mode='VISIBLE') == {'FINISHED'}
+    bpy.context.view_layer.update()
+    for obj in (big, twin, child, mirror):
+        assert all((a - b).length < 1e-5 for a, b in zip(world(obj), points[obj.name])), obj.name
+    assert all(scale.is_unit(scale.scale_of(o)) for o in (big, twin, mirror, empty))
+    assert (big.matrix_world.translation - Vector((1, 2, 0))).length < 1e-6 and abs(big.rotation_euler.z - 0.5) < 1e-6
+    # A mirror turns the faces inside out; the normals were flipped back.
+    assert (mirror.data.polygons[0].normal - normal).length < 1e-5
+    assert empty.empty_display_size == 3 and (empty.matrix_world.translation - empty_matrix.translation).length < 1e-6
+    rows = {i.obj.name: i for i in state.items if i.kind == 'SCALE'}
+    left = [n for n, item in rows.items() if rules.evaluate(item, s).status != cv.OK]
+    assert left == ["SM_Odd"], left
+
+
+def test_guid():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state = scene.asset_linter
+    import uuid
+    from asset_linter import guid
+
+    # The IFC compressed form round-trips and matches a known value.
+    value = uuid.UUID("00000000-0000-0000-0000-000000000000")
+    assert guid.compress(value) == "0" * 22
+    value = uuid.uuid4()
+    text = guid.compress(value)
+    assert guid.is_valid(text) and guid.expand(text) == value
+    assert guid.compress(uuid.UUID(int=(1 << 128) - 1)) == "3" + "$" * 21
+
+    def cube(name):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        return obj
+
+    keep = cube("SM_Keep")
+    keep[guid.KEY] = "1AbCdEfGhIjKlMnOpQrStU"
+    copy = cube("SM_Keep_Copy")
+    copy[guid.KEY] = "1AbCdEfGhIjKlMnOpQrStU"  # Shift+D copied the custom property
+    bad = cube("bad name")
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    assert guid.KEY not in bad  # an error is left (the name): no GUIDs yet
+
+    bad.name = "SM_Good"
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    values = [o[guid.KEY] for o in (keep, copy, bad)]
+    assert values[0] == "1AbCdEfGhIjKlMnOpQrStU", values  # kept: the first by name
+    assert len(set(values)) == 3 and all(guid.is_valid(v) for v in values[1:]), values
+    # Scanning again changes nothing.
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    assert [o[guid.KEY] for o in (keep, copy, bad)] == values
+
+
 asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
-             test_hierarchy, test_origin, test_front):
+             test_hierarchy, test_origin, test_front, test_scale, test_guid):
     try:
         test()
         print(f"PASS {test.__name__}")

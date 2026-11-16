@@ -4,13 +4,14 @@ import bpy
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import front, isolate, navigation, operators, qt_details, qt_preview, rules, scanner
+from . import front, guid, isolate, navigation, operators, origin, qt_details, qt_preview, rules, scanner
 from .properties import SCOPE_ITEMS, STAGE_ITEMS, STAGE_KINDS
 
 COLUMNS = ("Type", "Name", "Status", "Issue", "Suggestion", "Info")
 COL_NAME, COL_STATUS, COL_SUGGESTION = 1, 2, 4
 KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader",
-               'PLACE': "Placement", 'FRONT': "Front"}
+               'PLACE': "Placement", 'FRONT': "Front", 'ORIGIN': "Origin",
+               'SCALE': "Scale"}
 STATUS_WORST = (cv.ERROR, cv.WARNING, cv.OK)
 STATUS_LABELS = {cv.OK: "OK", cv.WARNING: "Warning", cv.ERROR: "Error"}
 STATUS_RANK = {cv.ERROR: 0, cv.WARNING: 1, cv.OK: 2}
@@ -29,7 +30,7 @@ QTableView { font-size: 8pt; }
 QHeaderView::section { padding: 3px 8px; font-size: 8pt; font-weight: bold; }
 QTableView::item { padding: 0 6px; }
 QPushButton { padding: 4px 12px; }
-QPushButton#step { padding: 6px 16px; text-align: left; }
+QPushButton#step { padding: 6px 6px; }
 QPushButton#step:checked, QPushButton#view:checked { background-color: #346792; border-color: #4A8FC7; color: white; }
 QPushButton#view { padding: 4px 8px; }
 QPushButton#next { font-weight: bold; }
@@ -95,7 +96,7 @@ class Row:
             self.suggestion = "→ " + self.suggestion
         self.info = rules.info_text(item) if target else ""
         # Alt+D duplicates share data: the first one leads a collapsible group of them.
-        self.instance_key = item.instance_key if item.kind in {'OBJECT', 'FRONT'} and item.instances > 1 else ""
+        self.instance_key = item.instance_key if item.kind in {'OBJECT', 'FRONT', 'ORIGIN', 'SCALE'} and item.instances > 1 else ""
         self.instances = 1
         self.lead = False  # leads a group of instances
         self.member = False  # shown under its group's lead
@@ -316,6 +317,8 @@ class SheetWindow(QtWidgets.QWidget):
         layout.addWidget(splitter, 1)
         layout.addWidget(self.status)
         self._shown_stage = None
+        self._guid_note = ""  # shown once in the status line after GUIDs were given
+        self.skip_guids = False  # set by an undo or redo: the refresh after it gives no GUIDs
         self._shown_index = None
 
         self.setStyleSheet(_stylesheet())
@@ -349,9 +352,9 @@ class SheetWindow(QtWidgets.QWidget):
         self.step_group = QtWidgets.QButtonGroup(self)
         self.step_group.setExclusive(True)
         steps = QtWidgets.QHBoxLayout()
-        steps.setSpacing(4)
+        steps.setSpacing(3)
         for number, (key, label, description, *_) in enumerate(STAGE_ITEMS, 1):
-            # Five steps share the list width: the number goes in the tooltip.
+            # Six steps share the list width: the number goes in the tooltip.
             button = QtWidgets.QPushButton(label)
             button.setObjectName("step")
             button.setCheckable(True)
@@ -452,10 +455,6 @@ class SheetWindow(QtWidgets.QWidget):
         self.overlays = QtWidgets.QCheckBox("Overlays")
         self.overlays.setToolTip("Grid, selection outline and other 3D View overlays")
         self.overlays.toggled.connect(self._set_overlays)
-        self.clip_front = QtWidgets.QCheckBox("Clip front")
-        self.clip_front.setChecked(True)
-        self.clip_front.setToolTip("Cut away whatever stands between the camera and the selected item")
-        self.clip_front.toggled.connect(self._set_clip_front)
         self.isolate = QtWidgets.QCheckBox("Isolate")
         self.isolate.setToolTip("Show the selected item as usual and everything else as a translucent ghost")
         self.isolate.toggled.connect(self.set_isolate)
@@ -470,7 +469,7 @@ class SheetWindow(QtWidgets.QWidget):
 
         bar = QtWidgets.QHBoxLayout()
         bar.setSpacing(6)
-        for widget in (self.shading, self.overlays, self.clip_front, self.isolate, self.ghost_alpha):
+        for widget in (self.shading, self.overlays, self.isolate, self.ghost_alpha):
             bar.addWidget(widget)
         bar.addStretch(1)
         bar.addWidget(frame)
@@ -496,10 +495,6 @@ class SheetWindow(QtWidgets.QWidget):
 
     def _set_overlays(self, on):
         self.preview.overlays = on
-        self.preview.request()
-
-    def _set_clip_front(self, on):
-        self.preview.clip_front = on
         self.preview.request()
 
     def _on_details_change(self, note):
@@ -551,6 +546,9 @@ class SheetWindow(QtWidgets.QWidget):
         self.model.kinds = STAGE_KINDS[state.stage]
         self.model.refresh()
         self._update_steps(state)
+        if self._guid_note:
+            note = f"{note}    {self._guid_note}" if note else self._guid_note
+            self._guid_note = ""
         shown = [row for row in self.model.all_rows if row.kind in self.model.kinds]
         errors = sum(row.status == cv.ERROR for row in shown)
         warnings = sum(row.status == cv.WARNING for row in shown)
@@ -571,8 +569,26 @@ class SheetWindow(QtWidgets.QWidget):
         else:
             self.preview.request()
         item = state.items[index] if index >= 0 else None
-        picking = item is not None and item.kind == 'FRONT' and state.stage == 'FRONT'
-        self.preview.set_pick(item.obj if picking else None, bpy.context.scene.asset_linter_conv, self._set_front)
+        s = bpy.context.scene.asset_linter_conv
+        if item is not None and item.kind == 'FRONT' and state.stage == 'FRONT':
+            self.preview.set_pick(item.obj, s, self._set_front, 'FRONT')
+        elif item is not None and item.kind == 'ORIGIN' and state.stage == 'ORIGIN':
+            self.preview.set_pick(item.obj, s, self._set_origin, 'ORIGIN')
+        else:
+            self.preview.set_pick(None, s, None)
+
+    def _set_origin(self, name, key):
+        """A click on a snap point of the box in the preview: the origin goes there, set by hand."""
+        obj = bpy.data.objects.get(name)
+        if obj is None:
+            return
+        state = bpy.context.scene.asset_linter
+        with bpy.context.temp_override(**_override()):
+            origin.set_point(obj, key)
+            operators.rescan_keeping_stage(bpy.context, state)  # the floor plane below may change
+            bpy.ops.ed.undo_push(message="Asset Linter: Set Origin")
+        _redraw_blender()
+        self.refresh(f"Origin of {obj.data.name}: {origin.point_name(key)} (set by hand)")
 
     def _set_front(self, name, face):
         """A click on a side of the box in the preview: that side becomes the front."""
@@ -601,6 +617,7 @@ class SheetWindow(QtWidgets.QWidget):
         s = bpy.context.scene.asset_linter_conv
         counts = rules.stage_counts(state, s)
         scanned = bool(state.items)
+        self._assign_guids(state, counts)
         for key, (button, label) in self.step_buttons.items():
             errors, warnings = counts[key]
             status = cv.ERROR if errors else cv.WARNING if warnings else cv.OK
@@ -635,7 +652,13 @@ class SheetWindow(QtWidgets.QWidget):
         grouping = state.stage == 'HIERARCHY'
         self.apply_selected_button.setText("Group Selected" if grouping else "Apply to Selected")
         self.apply_visible_button.setText("Group All Visible" if grouping else "Apply All Visible")
-        if state.stage == 'FRONT':
+        if state.stage == 'SCALE':
+            tip = ("Apply each object's scale to its data; nothing moves on screen. Instances at different "
+                   "scales and armatures are left to you")
+        elif state.stage == 'ORIGIN':
+            tip = ("Move each origin where its mount puts it. Origins set by hand are left alone; "
+                   "click a point in the preview to set one")
+        elif state.stage == 'FRONT':
             tip = ("Only fixes that need no pick: a front set for another axis, or a wall object's side "
                    "away from the wall. Pick the others in the preview")
         else:
@@ -643,6 +666,18 @@ class SheetWindow(QtWidgets.QWidget):
         self.apply_selected_button.setToolTip(tip)
         self.apply_visible_button.setToolTip(tip)
         self._shown_stage = state.stage
+
+    def _assign_guids(self, state, counts):
+        """Once no step has errors, every scanned object gets a GUID (ifc_guid)."""
+        if self.skip_guids:
+            self.skip_guids = False
+            return
+        with bpy.context.temp_override(**_override()):
+            given = guid.auto_assign(state, counts)
+            if given:
+                bpy.ops.ed.undo_push(message="Asset Linter: Assign GUIDs")
+        if given:
+            self._guid_note = f"GUIDs given to {given} object(s)"
 
     def set_stage(self, key):
         state = bpy.context.scene.asset_linter
@@ -677,10 +712,30 @@ class SheetWindow(QtWidgets.QWidget):
         self.refresh()
 
     def export_usdz(self):
-        # Blender's file browser opens in the main window; the operator rescans and gates the export.
+        # Blender's file browser opens in a window of its own; the operator rescans and gates the export.
+        # The sheet stays above every Blender window, so it steps aside until the file browser closes.
         with bpy.context.temp_override(**_override()):
             bpy.ops.asset_linter.export_usdz('INVOKE_DEFAULT')
         self.refresh("Choose where to save in the Blender window")
+        self.hide()
+        waited = [0.0]
+
+        def come_back():
+            try:
+                if qt_preview.temporary_window_open():
+                    waited[0] = -1.0  # the file browser is up: wait for it to close
+                    return 0.3
+                if 0 <= waited[0] < 3.0:
+                    waited[0] += 0.3  # not open yet
+                    return 0.3
+                self.show()
+                self.raise_()
+                self.refresh()
+            except RuntimeError:
+                pass  # the window was closed meanwhile
+            return None
+
+        bpy.app.timers.register(come_back, first_interval=0.3)
 
     # MARK: navigation
 
@@ -733,11 +788,12 @@ class SheetWindow(QtWidgets.QWidget):
         with bpy.context.temp_override(**_override()):
             fixed = sum(rules.apply_fix(state.items[row.index], s) for row in rows)
             if fixed:
-                if grouping:
+                if state.stage in {'HIERARCHY', 'ORIGIN', 'SCALE'}:
                     operators.rescan_keeping_stage(bpy.context, state)
                 bpy.ops.ed.undo_push(message="Asset Linter: " + ("Group" if grouping else "Apply Suggestions"))
         _redraw_blender()
-        verb = "Grouped" if grouping else "Turned" if state.stage == 'FRONT' else "Renamed"
+        verb = {'HIERARCHY': "Grouped", 'FRONT': "Turned", 'ORIGIN': "Moved the origin of",
+                'SCALE': "Applied the scale of"}.get(state.stage, "Renamed")
         self.refresh(f"{verb} {fixed} item(s)")
 
 
@@ -766,9 +822,16 @@ def install_handlers(window):
         except RuntimeError:
             pass  # the Qt object was already destroyed
 
+    @bpy.app.handlers.persistent
+    def on_undo(*_args):
+        # Giving GUIDs again right after an undo would push a new step and wipe the redo history.
+        window.skip_guids = True
+
     for name in _HANDLER_LISTS:
         getattr(bpy.app.handlers, name).append(on_blender_change)
-    _handlers.append(on_blender_change)
+    for name in ("undo_post", "redo_post"):
+        getattr(bpy.app.handlers, name).append(on_undo)
+    _handlers.extend((on_blender_change, on_undo))
 
 
 def remove_handlers():

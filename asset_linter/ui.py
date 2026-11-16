@@ -2,7 +2,7 @@ import bpy
 from bpy.types import Panel, UIList
 
 from . import conventions as cv
-from . import front, navigation, qt_sheet, rules
+from . import front, navigation, origin, qt_sheet, rules
 from .properties import ROLE_LABELS, STAGE_ITEMS
 
 # Regions wider than this (in pixels) get the extra Info column.
@@ -85,7 +85,7 @@ def _steps(layout, state, s):
 
 
 def _suggestion_text(item, evaluation):
-    if item.kind == 'PLACE' and not item.is_wall and not evaluation.suggestion.startswith("Move origin"):
+    if item.kind == 'PLACE' and not item.is_wall:
         return f"Group under {evaluation.suggestion}"
     return evaluation.suggestion
 
@@ -113,7 +113,7 @@ def _details(layout, state, s):
     box.prop(target, "name", text="", icon=rules.kind_icon(item))
 
     col = box.column(align=True)
-    if item.kind in {'PLACE', 'FRONT'}:
+    if item.kind in {'PLACE', 'FRONT', 'ORIGIN', 'SCALE'}:
         col.label(text=rules.info_text(item))
     elif item.kind == 'OBJECT':
         kind = "Skinned Mesh" if rules.is_skinned(target) else target.type.title()
@@ -133,6 +133,14 @@ def _details(layout, state, s):
     elif item.kind == 'FRONT':
         col.label(text=f"Expected: front faces {s.front_axis}", icon='INFO')
         _front_buttons(box.column(), target, s)
+    elif item.kind == 'SCALE':
+        col.label(text="Expected: scale 1, 1, 1", icon='INFO')
+    elif item.kind == 'ORIGIN':
+        col.label(text="Expected: by its mount (custom property 'mount')", icon='INFO')
+        sub = box.column(align=True)
+        if origin.is_manual(target):
+            sub.operator("asset_linter.origin_auto", icon='LOOP_BACK')
+        sub.label(text="Or click a point on its box in the sheet window's preview", icon='INFO')
     else:
         rule = rules.rule_for(item, s)
         expected = f"{rule.prefix}<{cv.CASE_LABELS[rule.case]}>{rule.suffix}"
@@ -146,6 +154,10 @@ def _details(layout, state, s):
         box.label(text="Flat: exports as shown", icon='CHECKMARK')
     elif item.kind == 'FRONT':
         box.label(text=f"Front faces {s.front_axis}", icon='CHECKMARK')
+    elif item.kind == 'SCALE':
+        box.label(text="Scale 1, 1, 1", icon='CHECKMARK')
+    elif item.kind == 'ORIGIN':
+        box.label(text="Set by hand" if origin.is_manual(target) else "Where its mount puts it", icon='CHECKMARK')
     elif item.kind == 'PLACE':
         text = ("Wall: ifc_class set" if item.is_wall else
                 "Grouped" if item.used_in or item.is_plane else "Not on a floor plane")
@@ -226,7 +238,7 @@ class _MainPanel(_LinterPanel):
             layout.operator("asset_linter.export_usdz", icon='EXPORT')
         else:
             text = "Group All Visible" if state.stage == 'HIERARCHY' else "Apply All Visible Suggestions"
-        layout.operator("asset_linter.apply_suggestion", text=text, icon='FILE_REFRESH').mode = 'VISIBLE'
+            layout.operator("asset_linter.apply_suggestion", text=text, icon='FILE_REFRESH').mode = 'VISIBLE'
 
 
 class _ConventionPanel(_LinterPanel):

@@ -3,7 +3,7 @@
 Blender's own viewport cannot live inside a Qt window, so the preview borrows the main window's
 3D View (for its region and settings), switches its shading only for the duration of the draw,
 and orbits its own camera. Clicks in the preview don't select anything; in the Front step they
-pick a side of the model's bounding box instead (see set_pick).
+pick a side of the model's bounding box, in the Origin step one of its snap points (see set_pick).
 """
 
 import math
@@ -25,6 +25,10 @@ _BOX_EDGES = ((0, 1), (1, 3), (3, 2), (2, 0), (4, 5), (5, 7), (7, 6), (6, 4), (0
 _HOVER = QtGui.QColor(255, 160, 40)
 _FRONT = QtGui.QColor(90, 200, 120)
 _HINT = QtGui.QColor(110, 170, 255)
+# How close (px) the cursor must be to a snap point to pick it.
+_POINT_REACH = 12
+# Box faces as (axis, side), all six: a snap point is in sight when it lies on one turned to the camera.
+_ALL_FACES = tuple((axis, side) for axis in range(3) for side in (-1, 1))
 
 # True while the preview draws, so handlers can ignore the updates the draw itself causes.
 drawing = False
@@ -39,6 +43,16 @@ def is_own_update(depsgraph):
         isinstance(u.id, bpy.types.Object) and u.id.name in _toggled
         and not (u.is_updated_geometry or u.is_updated_transform or u.is_updated_shading)
         for u in updates)
+
+
+def temporary_window_open():
+    """True while Blender shows a temporary window such as the file browser. An off-screen EEVEE draw
+    while that window sets up its GPU context crashed Blender 5.1 (GLStateManager::texture_bind)."""
+    for window in bpy.context.window_manager.windows:
+        screen = window.screen
+        if screen is not None and (screen.is_temporary or any(a.type == 'FILE_BROWSER' for a in screen.areas)):
+            return True
+    return False
 
 
 def _view3d():
@@ -108,7 +122,6 @@ class PreviewWidget(QtWidgets.QWidget):
         self.shading = 'MATERIAL'
         self.overlays = False
         self.helpers = False
-        self.clip_front = True
         self.radius = 0.0  # bounding sphere of the framed objects, around self.target
         self.yaw = math.radians(35)
         self.pitch = math.radians(20)
@@ -123,10 +136,12 @@ class PreviewWidget(QtWidgets.QWidget):
         self._drag = None
         self._press = None  # where the left button went down, to tell a click from an orbit
         self._mvp = None  # projection @ view of the last draw, to put the box on the image
-        # Front picking: the model, the conventions, and what a click calls with (object name, face).
+        # Picking: the model, the conventions, what a click calls with (object name, face or snap point key)
+        # and what is picked ('FRONT': a side face, 'ORIGIN': a snap point).
         self.pick_object = ""
         self.pick_settings = None
         self.on_pick = None
+        self.pick_mode = 'FRONT'
         self._hover = None
         self.setMouseTracking(True)
 
@@ -175,6 +190,8 @@ class PreviewWidget(QtWidgets.QWidget):
             bpy.app.timers.register(self._draw_later, first_interval=0.0)
 
     def _draw_later(self):
+        if temporary_window_open():
+            return 0.5  # stay pending and try again once the window is gone
         self._pending = False
         try:
             if self.isVisible():
@@ -201,9 +218,6 @@ class PreviewWidget(QtWidgets.QWidget):
             self._offscreen = gpu.types.GPUOffScreen(width, height, format='RGBA8')
 
         near, far = self.distance * 0.01, self.distance * 100 + 100
-        if self.clip_front and self.radius:
-            # Cut away everything between the camera and the framed objects' bounding sphere.
-            near = max(near, self.distance - self.radius * 1.05)
         projection = _perspective(width / height, near, far)
         # Settings borrowed from the 3D View for this draw only, put back right after.
         if self.overlays:
@@ -261,14 +275,15 @@ class PreviewWidget(QtWidgets.QWidget):
             self._offscreen.free()
             self._offscreen = None
 
-    # MARK: front picking
+    # MARK: picking
 
-    def set_pick(self, obj, settings, on_pick):
-        """Show obj's bounding box and let a click pick its front side; obj None ends picking."""
+    def set_pick(self, obj, settings, on_pick, mode='FRONT'):
+        """Show obj's bounding box and let a click pick its front side (mode 'FRONT') or the snap point
+        its origin goes to (mode 'ORIGIN'); obj None ends picking."""
         name = obj.name if obj is not None else ""
-        if name != self.pick_object:
+        if name != self.pick_object or mode != self.pick_mode:
             self._hover = None
-        self.pick_object, self.pick_settings, self.on_pick = name, settings, on_pick
+        self.pick_object, self.pick_settings, self.on_pick, self.pick_mode = name, settings, on_pick, mode
         self.update()
 
     def _picked(self):
@@ -317,6 +332,47 @@ class PreviewWidget(QtWidgets.QWidget):
                 return face
         return None
 
+    def _points_screen(self, obj):
+        """[(key, screen point, in sight)] for the box's snap points in front of the camera."""
+        low, high = origin.box(obj)
+        world = obj.matrix_world
+        eye = self._eye()
+        normal_matrix = world.to_3x3().inverted_safe().transposed()
+        facing = set()
+        for axis, side in _ALL_FACES:
+            local = (low + high) / 2
+            local[axis] = low[axis] if side < 0 else high[axis]
+            normal = Vector()
+            normal[axis] = side
+            if (normal_matrix @ normal).dot(eye - world @ local) > 0:
+                facing.add((axis, side))
+        result = []
+        for key in origin.POINT_KEYS:
+            screen = self._project(world @ origin.point(low, high, key))
+            if screen is None:
+                continue
+            on_faces = {(axis, -1 if key[axis] == 0 else 1) for axis in range(3) if key[axis] != 1}
+            # The center is on no face but is always worth offering.
+            result.append((key, screen, bool(on_faces & facing) or not on_faces))
+        return result
+
+    def _point_at(self, position):
+        obj = self._picked()
+        if obj is None or self._mvp is None or self.message:
+            return None
+        best, best_rank = None, None
+        for key, screen, in_sight in self._points_screen(obj):
+            distance = (screen - position).manhattanLength()
+            if distance > _POINT_REACH * 1.5:
+                continue
+            rank = (not in_sight, distance)  # a point in sight wins over one behind the box
+            if best_rank is None or rank < best_rank:
+                best, best_rank = key, rank
+        return best
+
+    def _target_at(self, position):
+        return self._point_at(position) if self.pick_mode == 'ORIGIN' else self._face_at(position)
+
     @staticmethod
     def _tag(painter, anchor, text, align=QtCore.Qt.AlignCenter):
         """Text on a dark rounded backing, readable over any scene; centered on anchor (a QPointF)
@@ -341,9 +397,55 @@ class PreviewWidget(QtWidgets.QWidget):
             return "Front"
         return "Suggested" if face == suggested else ""
 
+    def _paint_box(self, painter, points):
+        painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 170), 1))
+        painter.setBrush(QtCore.Qt.NoBrush)
+        for a, b in _BOX_EDGES:
+            if points[a] is not None and points[b] is not None:
+                painter.drawLine(points[a], points[b])
+
+    def _paint_origin(self, painter, obj):
+        s = self.pick_settings
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        self._paint_box(painter, self._box_screen(obj)[0])
+        for key, screen, in_sight in self._points_screen(obj):
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(255, 255, 255, 220 if in_sight else 70))
+            painter.drawEllipse(screen, 3, 3)
+        labels = []
+        current = self._project(obj.matrix_world.translation)
+        rule = origin.check(obj, s)
+        if rule is not None and (not rule.ok or rule.manual) and rule.target.length > 1e-4:
+            # Where the mount rule would put it, when that is not where the origin is.
+            target = self._project(obj.matrix_world @ rule.target)
+            if target is not None:
+                painter.setBrush(QtCore.Qt.NoBrush)
+                painter.setPen(QtGui.QPen(_HINT, 2, QtCore.Qt.DashLine))
+                painter.drawEllipse(target, 9, 9)
+                labels.append((target + QtCore.QPointF(0, 22), f"By mount ({rule.mount})"))
+        if current is not None:
+            painter.setPen(QtGui.QPen(QtGui.QColor(20, 20, 20), 1))
+            painter.setBrush(_FRONT)
+            painter.drawEllipse(current, 6, 6)
+            labels.append((current + QtCore.QPointF(0, -20), "Origin (by hand)" if rule and rule.manual else "Origin"))
+        if self._hover is not None:
+            low, high = origin.box(obj)
+            hover = self._project(obj.matrix_world @ origin.point(low, high, self._hover))
+            if hover is not None:
+                painter.setPen(QtGui.QPen(QtGui.QColor(20, 20, 20), 1))
+                painter.setBrush(_HOVER)
+                painter.drawEllipse(hover, 7, 7)
+                labels = [(hover + QtCore.QPointF(0, -26), f"Set origin here\n{origin.point_name(self._hover)}")]
+        for anchor, text in labels:
+            self._tag(painter, anchor, text)
+        self._tag(painter, QtCore.QPointF(10, 8), "Click a point to set the origin by hand", QtCore.Qt.AlignLeft)
+
     def _paint_pick(self, painter):
         obj = self._picked()
         if obj is None or self._mvp is None:
+            return
+        if self.pick_mode == 'ORIGIN':
+            self._paint_origin(painter, obj)
             return
         s = self.pick_settings
         points, faces = self._box_screen(obj)
@@ -362,11 +464,7 @@ class PreviewWidget(QtWidgets.QWidget):
                 painter.setBrush(QtCore.Qt.NoBrush)
                 painter.setPen(QtGui.QPen(_HINT, 2, QtCore.Qt.DashLine))
                 painter.drawPolygon(polygon)
-        painter.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 170), 1))
-        painter.setBrush(QtCore.Qt.NoBrush)
-        for a, b in _BOX_EDGES:
-            if points[a] is not None and points[b] is not None:
-                painter.drawLine(points[a], points[b])
+        self._paint_box(painter, points)
         for face, polygon in faces:  # labels last, over the box lines
             label = self._face_label(face, current, suggested, s.front_axis)
             if label:
@@ -402,15 +500,15 @@ class PreviewWidget(QtWidgets.QWidget):
         self._drag = ('PAN' if pan else 'ORBIT', event.position())
         self._press = event.position() if event.button() == QtCore.Qt.LeftButton and not pan else None
 
-    def _set_hover(self, face):
-        if face != self._hover:
-            self._hover = face
-            self.setCursor(QtCore.Qt.PointingHandCursor if face else QtCore.Qt.ArrowCursor)
+    def _set_hover(self, target):
+        if target != self._hover:
+            self._hover = target
+            self.setCursor(QtCore.Qt.PointingHandCursor if target is not None else QtCore.Qt.ArrowCursor)
             self.update()
 
     def mouseMoveEvent(self, event):
         if self._drag is None:
-            self._set_hover(self._face_at(event.position()))
+            self._set_hover(self._target_at(event.position()))
             return
         if self._press is not None:
             if (event.position() - self._press).manhattanLength() < _CLICK_SLOP:
@@ -433,10 +531,10 @@ class PreviewWidget(QtWidgets.QWidget):
         self._drag = None
         if self._press is not None:
             self._press = None
-            face = self._face_at(event.position())
-            if face is not None and self.on_pick is not None:
-                self.on_pick(self.pick_object, face)
-        self._set_hover(self._face_at(event.position()))
+            target = self._target_at(event.position())
+            if target is not None and self.on_pick is not None:
+                self.on_pick(self.pick_object, target)
+        self._set_hover(self._target_at(event.position()))
 
     def leaveEvent(self, event):
         self._set_hover(None)

@@ -5,7 +5,7 @@ from typing import NamedTuple
 import bpy
 
 from . import conventions as cv
-from . import flatten, front, hierarchy, origin
+from . import flatten, front, hierarchy, origin, scale
 from .properties import OBJECT_KINDS, ROLE_LABELS, STAGE_ITEMS, STAGE_KINDS
 
 # Trailing words in texture names that the usage suffix replaces (wood_diff_4k -> T_Wood_D).
@@ -155,19 +155,40 @@ def _evaluate_placement(item, s):
         return Evaluation(cv.status_of(issues), issues, space if issues else "")
     rule = origin.check(obj, s)
     if rule is not None and not rule.ok:
-        issues = [(cv.WARNING, origin.message(rule))]
-        if not item.used_in:
-            issues.append((cv.WARNING, "Not placed on a floor plane until the origin is fixed"))
-        return Evaluation(cv.WARNING, issues, f"Move origin to the {rule.note}")
+        # The floor plane is found below the origin, so a wrong origin gives a wrong group.
+        return Evaluation(cv.WARNING, [(cv.WARNING, "Origin not fixed yet: fix it in the Origin step first")], "")
     if rule is None and hierarchy.origin_outside(obj):
         return Evaluation(cv.WARNING, [(cv.WARNING, "Origin lies outside the object's footprint: "
-                                                    "fix the origin, then scan again")], "")
+                                                    "fix it in the Origin step first")], "")
     if not item.used_in:
         return Evaluation(cv.OK, [], "")
     space = space_name(item, s)
     if hierarchy.group_of(obj, space) is not None:
         return Evaluation(cv.OK, [], "")
     return Evaluation(cv.WARNING, [(cv.WARNING, f"Stands on {item.used_in}, not grouped under {space}")], space)
+
+
+def _evaluate_scale(item):
+    result = scale.check(item.target)
+    if result.state == scale.OK:
+        return Evaluation(cv.OK, [], "")
+    mirror = " (mirrored)" if scale.mirrored(result.scale) else ""
+    issues = [(cv.ERROR, f"Scale is {scale.text(result.scale)}{mirror}, not 1, 1, 1")]
+    if result.state == scale.MIXED:
+        issues.append((cv.ERROR, "Instances share this data at different scales: apply by hand "
+                                 "(or make it single user first)"))
+        return Evaluation(cv.ERROR, issues, "")
+    if result.state == scale.MANUAL:
+        issues.append((cv.ERROR, "Armature: apply its scale by hand (Ctrl+A), its bones and skinned meshes follow"))
+        return Evaluation(cv.ERROR, issues, "")
+    return Evaluation(cv.ERROR, issues, "Apply scale")
+
+
+def _evaluate_origin(item, s):
+    rule = origin.check(item.target, s)
+    if rule is None or rule.ok:
+        return Evaluation(cv.OK, [], "")
+    return Evaluation(cv.WARNING, [(cv.WARNING, origin.message(rule))], f"Move origin to the {rule.note}")
 
 
 def _evaluate_front(item, s):
@@ -188,7 +209,8 @@ WALL_SUGGESTION = "ifc_class = " + hierarchy.WALL_CLASS
 
 
 def apply_fix(item, s):
-    """Apply the row's suggestion: rename, or group under the plane's space. True when something changed."""
+    """Apply the row's suggestion: rename, move the origin, turn the front or group under the plane's space.
+    True when something changed."""
     evaluation = evaluate(item, s)
     if not evaluation.suggestion:
         return False
@@ -201,18 +223,16 @@ def apply_fix(item, s):
     if item.kind == 'PLACE' and item.is_wall:
         item.target["ifc_class"] = hierarchy.WALL_CLASS
         return True
+    if item.kind == 'SCALE':
+        return scale.fix(item.target)
+    if item.kind == 'ORIGIN':
+        rule = origin.check(item.target, s)
+        if rule is None or rule.ok:
+            return False
+        origin.fix(item.target, rule)
+        return True
     if item.kind == 'PLACE':
         obj = item.target
-        rule = None if item.is_plane else origin.check(obj, s)
-        if rule is not None and not rule.ok:
-            # Fix the origin first; the object is placed by the corrected origin right away.
-            origin.fix(obj, rule)
-            bpy.context.view_layer.update()
-            plane = hierarchy.plane_below(obj, hierarchy.planes(bpy.context.scene.objects, s))
-            item.used_in = plane.name if plane is not None else ""
-            if plane is not None:
-                hierarchy.group(obj, plane, space_name(item, s))
-            return True
         plane = bpy.data.objects.get(item.used_in)
         if plane is None:
             return False
@@ -230,6 +250,10 @@ def evaluate(item, s, with_suggestion=True):
         return _evaluate_placement(item, s)
     if item.kind == 'FRONT':
         return _evaluate_front(item, s)
+    if item.kind == 'ORIGIN':
+        return _evaluate_origin(item, s)
+    if item.kind == 'SCALE':
+        return _evaluate_scale(item)
     if item.kind == 'FLATTEN':
         issues = [(issue.severity, issue.message) for issue in flatten.check(target)]
         return Evaluation(cv.status_of(issues), issues, "")
@@ -252,6 +276,19 @@ def info_text(item):
         if item.is_plane:
             return f"Floor plane · {item.members} object(s) on it"
         return f"On {item.used_in}" if item.used_in else "Not on a floor plane"
+    if item.kind == 'SCALE':
+        text = f"Scale {scale.text(scale.scale_of(target))} · {target.type.title()}"
+        return f"{text} · {item.instances} instances" if item.instances > 1 else text
+    if item.kind == 'ORIGIN':
+        rule = origin.check(target, bpy.context.scene.asset_linter_conv)
+        if rule is None:
+            text = "No geometry of its own"
+        elif rule.manual:
+            key = origin.current_point(target)
+            text = f"Set by hand · {origin.point_name(key) if key else 'custom point'}"
+        else:
+            text = f"{rule.mount.title()}{' (guessed)' if rule.guessed else ''} · {rule.note}"
+        return f"{text} · {item.instances} instances" if item.instances > 1 else text
     if item.kind == 'FRONT':
         face = front.current_face(target, bpy.context.scene.asset_linter_conv)
         text = f"Front {face}" if face else "Front not set"

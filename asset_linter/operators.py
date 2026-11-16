@@ -1,3 +1,4 @@
+import contextlib
 import csv
 import json
 
@@ -7,7 +8,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import bake, front, inventory, isolate, navigation, rules, scanner
+from . import bake, front, guid, inventory, isolate, navigation, origin, rules, scanner
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
@@ -35,7 +36,9 @@ class ASSETLINTER_OT_scan(Operator):
         open_first_failing_stage(state, s)
         counts = rules.stage_counts(state, s)
         issues = sum(errors + warnings for errors, warnings in counts.values())
-        self.report({'INFO'}, f"{n_obj} objects, {n_mat} materials, {n_tex} textures - {issues} with issues")
+        given = guid.auto_assign(state, counts)
+        note = f", GUIDs given to {given}" if given else ""
+        self.report({'INFO'}, f"{n_obj} objects, {n_mat} materials, {n_tex} textures - {issues} with issues{note}")
         return {'FINISHED'}
 
 
@@ -131,10 +134,17 @@ class ASSETLINTER_OT_apply_suggestion(Operator):
         if state.stage == 'HIERARCHY':
             rescan_keeping_stage(context, state)
             self.report({'INFO'}, f"Grouped {fixed} item(s)")
+        elif state.stage == 'ORIGIN':
+            rescan_keeping_stage(context, state)  # the floor planes below the moved origins change
+            self.report({'INFO'}, f"Moved {fixed} origin(s)")
+        elif state.stage == 'SCALE':
+            rescan_keeping_stage(context, state)
+            self.report({'INFO'}, f"Applied the scale of {fixed} object(s)")
         elif state.stage == 'FRONT':
             self.report({'INFO'}, f"Turned {fixed} model(s)")
         else:
             self.report({'INFO'}, f"Renamed {fixed} item(s)")
+        guid.auto_assign(state, rules.stage_counts(state, s))
         return {'FINISHED'}
 
 
@@ -159,6 +169,26 @@ class ASSETLINTER_OT_set_front(Operator):
             return {'CANCELLED'}
         front.set_front(obj, self.face, s)
         self.report({'INFO'}, f"Front of {obj.name}: {self.face} now faces {s.front_axis}")
+        return {'FINISHED'}
+
+
+class ASSETLINTER_OT_origin_auto(Operator):
+    bl_idname = "asset_linter.origin_auto"
+    bl_label = "Back to Auto"
+    bl_description = "Let the mount rule check this origin again (it stays where it is until you fix it)"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        state = context.scene.asset_linter
+        return 0 <= state.active_index < len(state.items) and state.items[state.active_index].kind == 'ORIGIN'
+
+    def execute(self, context):
+        state = context.scene.asset_linter
+        obj = state.items[state.active_index].target
+        if obj is None:
+            return {'CANCELLED'}
+        origin.set_auto(obj)
         return {'FINISHED'}
 
 
@@ -269,6 +299,13 @@ class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
     filter_glob: StringProperty(default="*.usdz", options={'HIDDEN'})
     export_anyway: BoolProperty(name="Export Anyway", default=False,
                                 description="Export even though some checks still have errors")
+    selected_only: BoolProperty(name="Selected Objects", default=False,
+                                description="Export only the selected objects")
+    visible_only: BoolProperty(name="Visible Objects", default=False,
+                               description="Export only the objects visible in the viewport")
+    ifc_properties: BoolProperty(name="IFC Properties", default=True,
+                                 description="Write the ifc_* custom properties (ifc_class, ifc_type, ifc_guid) "
+                                             "into the USDZ as user properties")
 
     def invoke(self, context, event):
         state, s = _state(context)
@@ -285,6 +322,12 @@ class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
             status = 'CANCEL' if errors else 'ERROR' if warnings else 'CHECKMARK'
             col.label(text=f"{label}: {errors} errors, {warnings} warnings", icon=status)
         self.layout.prop(self, "export_anyway")
+        # Nothing checked exports every object in the scene.
+        col = self.layout.column(heading="Limit to", align=True)
+        col.prop(self, "selected_only")
+        col.prop(self, "visible_only")
+        col = self.layout.column(heading="Include", align=True)
+        col.prop(self, "ifc_properties")
 
     def execute(self, context):
         state, s = _state(context)
@@ -293,18 +336,82 @@ class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
             open_first_failing_stage(state, s)
             self.report({'ERROR'}, f"Fix the errors first ({', '.join(failing)}) or check 'Export Anyway'")
             return {'CANCELLED'}
-        selected_only = state.scope == 'SELECTED'
-        objects = scanner.scope_objects(context, 'SELECTED' if selected_only else 'SCENE')
+        if not failing:
+            guid.auto_assign(state, rules.stage_counts(state, s))
+        objects = self.limited(context)
+        if not objects:
+            self.report({'ERROR'}, "Nothing to export: no object matches the limits")
+            return {'CANCELLED'}
+        limited = self.selected_only or self.visible_only
+        # The USD exporter only limits to the selection, so the objects to export are selected for the
+        # export and the selection is put back afterwards.
+        selection = [obj for obj in context.view_layer.objects if obj.select_get()]
+        active = context.view_layer.objects.active
         try:
-            with isolate.suspended(context), bake.BakedExport(context, objects) as baked:
-                result = bpy.ops.wm.usd_export(filepath=self.filepath, selected_objects_only=selected_only)
+            if limited:
+                self._select(context, objects)
+            with isolate.suspended(context), bake.BakedExport(context, objects) as baked,                     _without_properties(objects, ifc=not self.ifc_properties):
+                result = bpy.ops.wm.usd_export(filepath=self.filepath, selected_objects_only=limited)
         except RuntimeError as error:
             self.report({'ERROR'}, f"Export failed: {error}")
             return {'CANCELLED'}
+        finally:
+            if limited:
+                self._select(context, selection)
+                context.view_layer.objects.active = active
         if 'FINISHED' in result:
             note = f" (baked {baked.count} texture(s))" if baked.count else ""
-            self.report({'INFO'}, f"Exported {self.filepath}{note}")
+            self.report({'INFO'}, f"Exported {len(objects)} object(s) to {self.filepath}{note}")
         return result
+
+    def limited(self, context):
+        """The scene's objects within the limits; every object when none is checked."""
+        objects = list(context.view_layer.objects)
+        if self.selected_only:
+            objects = [obj for obj in objects if obj.select_get()]
+        if self.visible_only:
+            objects = [obj for obj in objects if obj.visible_get()]
+        return objects
+
+    @staticmethod
+    def _select(context, objects):
+        keep = {obj.name for obj in objects}
+        for obj in context.view_layer.objects:
+            selected = obj.name in keep
+            if obj.select_get() != selected:
+                obj.select_set(selected)
+
+
+# The addon's own working marks: on objects, and on the data shared by instances.
+_INTERNAL_OBJECT_KEYS = (origin.MOUNT_KEY,)
+_INTERNAL_DATA_KEYS = (front.FRONT_KEY, origin.MANUAL_KEY)
+IFC_PREFIX = "ifc_"
+
+
+@contextlib.contextmanager
+def _without_properties(objects, ifc):
+    """Leave the addon's working marks (and the ifc_* properties when `ifc`) out of the export: they are
+    taken off for the export and put back afterwards."""
+    removed = []
+    seen = set()
+    for obj in objects:
+        owners = [(obj, lambda key: key in _INTERNAL_OBJECT_KEYS or (ifc and key.startswith(IFC_PREFIX)))]
+        data = obj.data
+        if data is not None and hasattr(data, "keys") and data.as_pointer() not in seen:
+            seen.add(data.as_pointer())
+            owners.append((data, lambda key: key in _INTERNAL_DATA_KEYS))
+        for owner, drop in owners:
+            for key in [key for key in owner.keys() if drop(key)]:
+                value = owner[key]
+                # Groups and arrays are views into the property: copy them before it goes.
+                value = value.to_dict() if hasattr(value, "to_dict") else                     value.to_list() if hasattr(value, "to_list") else value
+                removed.append((owner, key, value))
+                del owner[key]
+    try:
+        yield
+    finally:
+        for owner, key, value in removed:
+            owner[key] = value
 
 
 class ASSETLINTER_OT_open_window(Operator):
@@ -364,6 +471,7 @@ classes = (
     ASSETLINTER_OT_focus,
     ASSETLINTER_OT_apply_suggestion,
     ASSETLINTER_OT_set_front,
+    ASSETLINTER_OT_origin_auto,
     ASSETLINTER_OT_preset_save,
     ASSETLINTER_OT_preset_load,
     ASSETLINTER_OT_export_csv,

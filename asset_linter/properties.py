@@ -19,19 +19,24 @@ KIND_ITEMS = [
     ('FLATTEN', "Flatten", "Material shader setups that USD / USDZ export would lose", 'NODETREE', 4),
     ('PLACE', "Placement", "Objects standing on floor planes, grouped per plane", 'OUTLINER', 5),
     ('FRONT', "Front", "Which side of each model is its front", 'ORIENTATION_LOCAL', 6),
+    ('ORIGIN', "Origin", "Where each model's origin sits", 'OBJECT_ORIGIN', 7),
+    ('SCALE', "Scale", "Objects whose scale is not 1, 1, 1", 'FULLSCREEN_ENTER', 8),
 ]
 # Kinds whose target is an object.
-OBJECT_KINDS = {'OBJECT', 'PLACE', 'FRONT'}
+OBJECT_KINDS = {'OBJECT', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE'}
 
 # The checks run in this order: object names, then material and texture names, then export readiness.
 STAGE_ITEMS = [
-    ('HIERARCHY', "Hierarchy", "Step 1: group the objects standing on each floor plane", 'OUTLINER', 3),
-    ('FRONT', "Front", "Step 2: pick each model's front face in the preview", 'ORIENTATION_LOCAL', 4),
-    ('OBJECTS', "Objects", "Step 3: object names", 'OBJECT_DATA', 0),
-    ('MATERIALS', "Materials", "Step 4: material and texture names", 'MATERIAL', 1),
-    ('EXPORT', "Export", "Step 5: shaders must be flat (image textures only) before USDZ export", 'EXPORT', 2),
+    ('SCALE', "Scale", "Step 1: Scale Normalize, every object at scale 1, 1, 1", 'FULLSCREEN_ENTER', 6),
+    ('ORIGIN', "Origin", "Step 2: each model's origin, by its mount or picked in the preview", 'OBJECT_ORIGIN', 5),
+    ('HIERARCHY', "Hierarchy", "Step 3: group the objects standing on each floor plane", 'OUTLINER', 3),
+    ('FRONT', "Front", "Step 4: pick each model's front face in the preview", 'ORIENTATION_LOCAL', 4),
+    ('OBJECTS', "Objects", "Step 5: object names", 'OBJECT_DATA', 0),
+    ('MATERIALS', "Materials", "Step 6: material and texture names", 'MATERIAL', 1),
+    ('EXPORT', "Export", "Step 7: shaders must be flat (image textures only) before USDZ export", 'EXPORT', 2),
 ]
-STAGE_KINDS = {'HIERARCHY': {'PLACE'}, 'FRONT': {'FRONT'}, 'OBJECTS': {'OBJECT'}, 'MATERIALS': {'MATERIAL', 'TEXTURE'}, 'EXPORT': {'FLATTEN'}}
+STAGE_KINDS = {'SCALE': {'SCALE'}, 'ORIGIN': {'ORIGIN'}, 'HIERARCHY': {'PLACE'}, 'FRONT': {'FRONT'}, 'OBJECTS': {'OBJECT'},
+               'MATERIALS': {'MATERIAL', 'TEXTURE'}, 'EXPORT': {'FLATTEN'}}
 
 ROLE_ITEMS = [
     ('NONE', "Unknown", "Usage could not be detected, no suffix is required"),
