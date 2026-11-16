@@ -19,3 +19,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Local Claude Code skill links (junctions to .agents/skills)
+.claude/skills/
