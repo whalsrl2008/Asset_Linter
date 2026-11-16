@@ -148,7 +148,8 @@ def _legacy_category(obj):
     name = obj.name
     for prefix, ifc_class in sorted(_LEGACY_CLASSES.items(), key=lambda item: len(item[0]), reverse=True):
         if name.startswith(prefix):
-            return IFC_CATEGORIES.get(ifc_class, "")
+            # SM_ was the catch-all (IfcBuildingElementProxy): it says nothing, let the words decide.
+            return "" if IFC_CATEGORIES.get(ifc_class) == FALLBACK_CATEGORY else IFC_CATEGORIES.get(ifc_class, "")
     return ""
 
 
@@ -173,8 +174,8 @@ _WORD_CATEGORIES = {word: code for code, words in CATEGORY_WORDS.items() for wor
 
 def _word_category(obj):
     """The category the words of the name suggest; the last such word wins (WallLamp -> LIT), or ""."""
-    words = cv.tokenize(cv.NUMBERED_RE.sub("", obj.name))
-    return next((_WORD_CATEGORIES[w.lower()] for w in reversed(words) if w.lower() in _WORD_CATEGORIES), "")
+    words = [re.sub(r"\d+$", "", w.lower()) for w in cv.tokenize(cv.NUMBERED_RE.sub("", obj.name))]
+    return next((_WORD_CATEGORIES[w] for w in reversed(words) if w in _WORD_CATEGORIES), "")
 
 
 def category_of(s, obj):
@@ -593,6 +594,8 @@ def suggest_material(material, s, is_taken):
     number = next((int(t) for t in tokens if t.isdigit()), None)
     rest = [t for t in tokens if not t.isdigit() and t not in matconv.PROPERTIES]
     first = _near_code(rest[0]) if rest else ""
+    if first in CATEGORIES and rest[0] != first:
+        first = ""  # 'Etc' or 'fur': too unsure to call it unique; let the words decide
 
     if first in CATEGORIES:
         asset = re.sub(r"\d+$", "", cv.make_body(cv.tokenize(rest[1]), 'PASCAL').replace("_", "")) if len(rest) > 1 else ""
@@ -737,7 +740,7 @@ def _evaluate_placement(item, s):
     if item.is_wall:
         if obj.get("ifc_class"):
             return Evaluation(cv.OK, [], "")
-        return Evaluation(cv.WARNING, [(cv.WARNING, "Wall without an ifc_class: its WAL_ name needs IfcWall")],
+        return Evaluation(cv.WARNING, [(cv.WARNING, "Wall without an ifc_class: set IfcWall")],
                           WALL_SUGGESTION)
     if item.is_plane:
         space = space_name(item, s)
@@ -769,8 +772,8 @@ def _evaluate_scale(item):
     mirror = " (mirrored)" if scale.mirrored(result.scale) else ""
     issues = [(cv.ERROR, f"Scale is {scale.text(result.scale)}{mirror}, not 1, 1, 1")]
     if result.state == scale.MIXED:
-        issues.append((cv.ERROR, "Instances share this data at different scales: apply by hand "
-                                 "(or make it single user first)"))
+        issues.append((cv.ERROR, "Instances share this data at different scales: use Make Single User & Apply, "
+                                 "or Reset to 1, 1, 1"))
         return Evaluation(cv.ERROR, issues, "")
     if result.state == scale.MANUAL:
         issues.append((cv.ERROR, "Armature: apply its scale by hand (Ctrl+A), its bones and skinned meshes follow"))

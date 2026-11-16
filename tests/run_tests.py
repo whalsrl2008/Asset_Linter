@@ -974,6 +974,26 @@ def test_scale():
     left = [n for n, item in rows.items() if rules.evaluate(item, s).status != cv.OK]
     assert left == ["SM_Odd"], left
 
+    # Make Single User & Apply: the instances are grouped by scale, each group gets data of its own.
+    odd_three = cube("SM_Odd_03", odd.data)
+    odd_three.scale = (2, 2, 2)
+    bpy.context.view_layer.update()
+    points = {o.name: world(o) for o in (odd, odd_twin, odd_three)}
+    assert scale.can_split(odd) and scale.split_apply(odd)
+    bpy.context.view_layer.update()
+    assert odd.data == odd_three.data != odd_twin.data  # the two at 2x still share one mesh
+    assert all(scale.is_unit(scale.scale_of(o)) for o in (odd, odd_twin, odd_three))
+    for o in (odd, odd_twin, odd_three):
+        assert all((a - b).length < 1e-5 for a, b in zip(world(o), points[o.name])), o.name
+
+    # Reset to 1, 1, 1: the value only, so the object changes size on screen.
+    grown = cube("SM_Grown")
+    grown.scale = (3, 3, 3)
+    bpy.context.view_layer.update()
+    assert scale.reset(grown) and tuple(grown.scale) == (1, 1, 1)
+    bpy.context.view_layer.update()
+    assert abs(grown.dimensions.x - 1) < 1e-6, grown.dimensions
+
 
 def test_guid():
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1068,9 +1088,9 @@ def test_categories():
     assert ev(copy).suggestion == "SM_FUR_Chair01.002", ev(copy).suggestion
     assert ev(no_number).suggestion == "SM_FUR_Sofa01"
     assert ev(wrong).suggestion == "SM_FUR_Desk01", ev(wrong).suggestion
-    assert ev(missing).suggestion == "SM_ETC_Bed01", ev(missing).suggestion
+    assert ev(missing).suggestion == "SM_FUR_Bed01", ev(missing).suggestion  # the word tells the category
     assert ev(legacy).suggestion == "SM_LIT_LivingMain01", ev(legacy).suggestion
-    assert ev(plain).suggestion == "SM_ETC_Table02", ev(plain).suggestion
+    assert ev(plain).suggestion == "SM_FUR_Table02", ev(plain).suggestion
     assert ev(part).suggestion == "SM_STR_Hall01_Ceiling", ev(part).suggestion
     assert rules.expected(rows["SM_FUR_Chair01"], s) == "SM_FUR_<Name><NN>[_<Part>]"
 
@@ -1109,7 +1129,7 @@ def test_categories():
     for name in ("SM_Bench", "SM_Bench_02", "bench copy"):
         assert rules.apply_fix(rows[name], s)
     names = sorted(o.name for o in bpy.data.objects if o.data == bench.data)
-    assert names == ["SM_ETC_Bench01", "SM_ETC_Bench01.001", "SM_ETC_Bench01.002"], names
+    assert names == ["SM_FUR_Bench01", "SM_FUR_Bench01.001", "SM_FUR_Bench01.002"], names
     assert all(rules.evaluate(i, s).status == cv.OK for i in state.items
                if i.kind == 'OBJECT' and i.obj.data == bench.data)
 

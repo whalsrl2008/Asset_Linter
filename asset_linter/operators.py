@@ -8,7 +8,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import bake, front, guid, inventory, isolate, navigation, origin, rules, scanner
+from . import bake, front, guid, inventory, isolate, navigation, origin, rules, scale, scanner
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
@@ -189,6 +189,49 @@ class ASSETLINTER_OT_origin_auto(Operator):
         if obj is None:
             return {'CANCELLED'}
         origin.set_auto(obj)
+        return {'FINISHED'}
+
+
+class ASSETLINTER_OT_scale_split(Operator):
+    bl_idname = "asset_linter.scale_split"
+    bl_label = "Make Single User & Apply"
+    bl_description = ("Give each scale its own copy of the data (instances at the same scale keep sharing one), "
+                      "then apply the scale; nothing moves on screen")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        state = context.scene.asset_linter
+        if not 0 <= state.active_index < len(state.items):
+            return False
+        item = state.items[state.active_index]
+        return item.kind == 'SCALE' and item.target is not None and scale.can_split(item.target)
+
+    def execute(self, context):
+        state = context.scene.asset_linter
+        scale.split_apply(state.items[state.active_index].target)
+        rescan_keeping_stage(context, state)
+        return {'FINISHED'}
+
+
+class ASSETLINTER_OT_scale_reset(Operator):
+    bl_idname = "asset_linter.scale_reset"
+    bl_label = "Reset to 1, 1, 1"
+    bl_description = "Set the scale to 1, 1, 1 without applying it: the object shrinks or grows on screen"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        state = context.scene.asset_linter
+        if not 0 <= state.active_index < len(state.items):
+            return False
+        item = state.items[state.active_index]
+        return item.kind == 'SCALE' and item.target is not None and not scale.is_unit(scale.scale_of(item.target))
+
+    def execute(self, context):
+        state = context.scene.asset_linter
+        scale.reset(state.items[state.active_index].target)
+        rescan_keeping_stage(context, state)
         return {'FINISHED'}
 
 
@@ -472,6 +515,8 @@ classes = (
     ASSETLINTER_OT_apply_suggestion,
     ASSETLINTER_OT_set_front,
     ASSETLINTER_OT_origin_auto,
+    ASSETLINTER_OT_scale_split,
+    ASSETLINTER_OT_scale_reset,
     ASSETLINTER_OT_preset_save,
     ASSETLINTER_OT_preset_load,
     ASSETLINTER_OT_export_csv,

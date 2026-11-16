@@ -176,6 +176,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
             self._front_rows(form, target, s)
         if item.kind == 'SCALE':
             form.addRow("Scale", self._value(scale.text(scale.scale_of(target))))
+            self._scale_buttons(form, target)
         if item.kind not in {'FLATTEN', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE'}:
             form.addRow("Expected", self._value(rules.expected(item, s)))
         if item.kind == 'TEXTURE':
@@ -281,6 +282,34 @@ class DetailsPanel(QtWidgets.QScrollArea):
             origin.set_auto(obj)
             bpy.ops.ed.undo_push(message="Asset Linter: Origin Auto")
         self.on_change(f"Origin of {obj.data.name}: checked by its mount again")
+
+    def _scale_buttons(self, form, obj):
+        """The two ways out when the scale can't simply be applied: split the instances, or reset the value."""
+        if scale.is_unit(scale.scale_of(obj)):
+            return
+        row = QtWidgets.QHBoxLayout()
+        if scale.can_split(obj):
+            split = QtWidgets.QPushButton("Make Single User && Apply")
+            split.setToolTip("Give each scale its own copy of the data (instances at the same scale keep sharing "
+                             "one), then apply the scale; nothing moves on screen")
+            split.clicked.connect(lambda: self._scale_action(scale.split_apply, "Split by scale and applied"))
+            row.addWidget(split)
+        reset = QtWidgets.QPushButton("Reset to 1, 1, 1")
+        reset.setToolTip("Set the scale to 1, 1, 1 without applying it: the object shrinks or grows on screen")
+        reset.clicked.connect(lambda: self._scale_action(scale.reset, "Scale reset to 1, 1, 1"))
+        row.addWidget(reset)
+        form.addRow("Or", row)
+
+    def _scale_action(self, action, note):
+        obj = self._target()
+        if obj is None:
+            return
+        state = bpy.context.scene.asset_linter
+        with bpy.context.temp_override(**self.override()):
+            if action(obj):
+                operators.rescan_keeping_stage(bpy.context, state)
+                bpy.ops.ed.undo_push(message="Asset Linter: " + note)
+        self.on_change(note)
 
     def _fix_scale(self):
         scene = bpy.context.scene

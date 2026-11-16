@@ -135,6 +135,9 @@ def _details(layout, state, s):
         _front_buttons(box.column(), target, s)
     elif item.kind == 'SCALE':
         col.label(text="Expected: scale 1, 1, 1", icon='INFO')
+        row = box.row(align=True)
+        row.operator("asset_linter.scale_split", icon='DUPLICATE')
+        row.operator("asset_linter.scale_reset", icon='LOOP_BACK')
     elif item.kind == 'ORIGIN':
         col.label(text="Expected: by its mount (custom property 'mount')", icon='INFO')
         sub = box.column(align=True)
