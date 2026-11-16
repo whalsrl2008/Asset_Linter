@@ -8,8 +8,8 @@
 
 | 플랫폼 | 패키지 | 비고 |
 |---|---|---|
-| Windows (x64) | `dist/asset_linter-0.4.0-windows_x64.zip` | Windows 11 + Blender 5.2 / 5.1 / 5.0에서 확인 |
-| macOS (Apple Silicon) | `dist/asset_linter-0.4.0-macos_arm64.zip` | macOS 14 이상 |
+| Windows (x64) | `dist/asset_linter-0.4.1-windows_x64.zip` | Windows 11 + Blender 5.2 / 5.1 / 5.0에서 확인 |
+| macOS (Apple Silicon) | `dist/asset_linter-0.4.1-macos_arm64.zip` | macOS 14 이상 |
 
 패키지 다시 만들기 (`asset_linter/wheels`의 wheel을 플랫폼별로 나눠 담음):
 
@@ -122,7 +122,7 @@ PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 �
 
 미리보기는 Blender가 메인 창의 3D View 설정을 빌려 화면 밖에서 그린 이미지입니다. 그래서 메인 창에 3D View가 하나는 있어야 합니다. 셰이딩과 Overlays는 그리는 순간에만 바꾸고 바로 되돌리므로 메인 3D View의 설정은 바뀌지 않습니다.
 
-패널과 같은 **Scale → Origin → Hierarchy → Front → Objects → Materials → Export** 단계 탭이 있고, 패널과 서로 동기화됩니다. 이름이나 커스텀 프로퍼티를 직접 입력하고 Enter를 누르면(표의 이름 칸, 상세 패널 모두) 다시 스캔하고, 같은 단계와 같은 항목에 그대로 머뭅니다. 머티리얼을 고르면 상세 패널의 **Name Builder**에서 Shared/Unique, Type, MaterialName, Color(색 견본), 분류, AssetName(이 재질을 쓰는 오브젝트에서 제안), Part, Variant를 목록에서 골라 이름을 조립하고 **Apply**로 적용합니다. Prm/Tex는 셰이더를 보고 자동으로 정해지고, 이미 있는 이름이면 Apply가 막힙니다. Type·Material Name·Color 옆의 **＋**로 목록에 없는 항목을 컨벤션에 추가할 수 있습니다(Convention.md 1절). 문제가 있었다가 고쳐진 항목은 표에서 **초록 배경**으로 남아, 창을 닫을 때까지 무엇을 고쳤는지 볼 수 있습니다(다시 스캔하거나 단계를 오가도 유지). 단계를 통과하면 **Next** 버튼이 나오고, Export 단계에서는 아래 버튼이 **Export USDZ…**로 바뀝니다. 누르면 Blender 파일 브라우저가 가려지지 않도록 시트 창이 잠시 숨었다가, 브라우저를 닫으면(저장·취소 모두) 그대로 다시 나타납니다.
+패널과 같은 **Geometry → Origin → Hierarchy → Front → Objects → Materials → Export** 단계 탭이 있고, 패널과 서로 동기화됩니다. 이름이나 커스텀 프로퍼티를 직접 입력하고 Enter를 누르면(표의 이름 칸, 상세 패널 모두) 다시 스캔하고, 같은 단계와 같은 항목에 그대로 머뭅니다. 머티리얼을 고르면 상세 패널의 **Name Builder**에서 Shared/Unique, Type, MaterialName, Color(색 견본), 분류, AssetName(이 재질을 쓰는 오브젝트에서 제안), Part, Variant를 목록에서 골라 이름을 조립하고 **Apply**로 적용합니다. Prm/Tex는 셰이더를 보고 자동으로 정해지고, 이미 있는 이름이면 Apply가 막힙니다. Type·Material Name·Color 옆의 **＋**로 목록에 없는 항목을 컨벤션에 추가할 수 있습니다(Convention.md 1절). 문제가 있었다가 고쳐진 항목은 표에서 **초록 배경**으로 남아, 창을 닫을 때까지 무엇을 고쳤는지 볼 수 있습니다(다시 스캔하거나 단계를 오가도 유지). 단계를 통과하면 **Next** 버튼이 나오고, Export 단계에서는 아래 버튼이 **Export USDZ…**로 바뀝니다. 누르면 Blender 파일 브라우저가 가려지지 않도록 시트 창이 잠시 숨었다가, 브라우저를 닫으면(저장·취소 모두) 그대로 다시 나타납니다.
 
 창 크기와 글자는 Blender의 UI 배율(OS 디스플레이 배율 × Resolution Scale)을 따라갑니다. 예를 들어 4K 모니터에서 Windows 150%이면 1.5배로 그립니다. 배율은 창을 처음 열 때 정해지므로, Resolution Scale을 바꾸면 Blender를 다시 시작해야 Qt 창에 반영됩니다.
 
@@ -162,7 +162,7 @@ Export 단계에는 오류가 없습니다. 위 경우 모두 내보낼 수는 �
 
 내보내지는 입력: Base Color, Roughness, Metallic, Normal, Alpha, IOR, Coat Weight, Coat Roughness, Specular IOR Level, Emission Color(Emission Strength가 0보다 클 때).
 
-항목을 고르면 Shader Editor에서 문제가 된 노드를 선택해 보여 줍니다. Export 단계 아래 **Export USDZ**는 다시 스캔한 뒤 Scale 단계나 Objects·Materials 단계(이름)에 오류가 남아 있으면 내보내지 않습니다. 파일 브라우저에서 **Export Anyway**를 켜면 그래도 내보냅니다. 파일 브라우저 오른쪽의 **Limit to**에서 **Selected Objects**·**Visible Objects**를 켜면 그 오브젝트만 내보냅니다(둘 다 켜면 둘 다 맞는 것만). 기본은 둘 다 꺼져 있어 장면의 오브젝트를 전부 내보냅니다. Blender의 USD 내보내기는 Selected만 지원해서, Visible은 내보내는 동안만 해당 오브젝트를 선택했다가 원래 선택으로 되돌립니다. 숨긴 오브젝트는 Blender에서 선택할 수 없어 Selected에도 들어가지 않습니다. **Include**의 **IFC Properties**(기본 켜짐)는 `ifc_*` 커스텀 프로퍼티(`ifc_class`·`ifc_type`·`ifc_guid`)를 USDZ의 user properties(`userProperties:ifc_class` 등)로 넣을지 정합니다. 끄면 이 키들만 빠지고 `device_id` 같은 다른 커스텀 프로퍼티는 그대로 나갑니다. 애드온 작업용 표시(`mount`, 메시 데이터의 `front_axis`·`origin_manual`)는 항상 빠집니다. 빼는 키는 내보내는 동안만 지웠다가 끝나면 되돌리므로 Blender 파일에는 그대로 남습니다.
+항목을 고르면 Shader Editor에서 문제가 된 노드를 선택해 보여 줍니다. Export 단계 아래 **Export USDZ**는 다시 스캔한 뒤 Geometry 단계나 Objects·Materials 단계(이름)에 오류가 남아 있으면 내보내지 않습니다. 파일 브라우저에서 **Export Anyway**를 켜면 그래도 내보냅니다. 파일 브라우저 오른쪽의 **Limit to**에서 **Selected Objects**·**Visible Objects**를 켜면 그 오브젝트만 내보냅니다(둘 다 켜면 둘 다 맞는 것만). 기본은 둘 다 꺼져 있어 장면의 오브젝트를 전부 내보냅니다. Blender의 USD 내보내기는 Selected만 지원해서, Visible은 내보내는 동안만 해당 오브젝트를 선택했다가 원래 선택으로 되돌립니다. 숨긴 오브젝트는 Blender에서 선택할 수 없어 Selected에도 들어가지 않습니다. **Include**의 **IFC Properties**(기본 켜짐)는 `ifc_*` 커스텀 프로퍼티(`ifc_class`·`ifc_type`·`ifc_guid`)를 USDZ의 user properties(`userProperties:ifc_class` 등)로 넣을지 정합니다. 끄면 이 키들만 빠지고 `device_id` 같은 다른 커스텀 프로퍼티는 그대로 나갑니다. 애드온 작업용 표시(`mount`, 메시 데이터의 `front_axis`·`origin_manual`)는 항상 빠집니다. 빼는 키는 내보내는 동안만 지웠다가 끝나면 되돌리므로 Blender 파일에는 그대로 남습니다.
 
 ## 언어
 
