@@ -21,13 +21,15 @@ KIND_ITEMS = [
     ('FRONT', "Front", "Which side of each model is its front", 'ORIENTATION_LOCAL', 6),
     ('ORIGIN', "Origin", "Where each model's origin sits", 'OBJECT_ORIGIN', 7),
     ('SCALE', "Scale", "Objects whose scale is not 1, 1, 1", 'FULLSCREEN_ENTER', 8),
+    ('NORMALS', "Normals", "Meshes with faces facing the wrong way", 'NORMALS_FACE', 9),
 ]
 # Kinds whose target is an object.
-OBJECT_KINDS = {'OBJECT', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE'}
+OBJECT_KINDS = {'OBJECT', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'}
 
 # The checks run in this order: object names, then material and texture names, then export readiness.
 STAGE_ITEMS = [
-    ('SCALE', "Scale", "Step 1: Scale Normalize, every object at scale 1, 1, 1", 'FULLSCREEN_ENTER', 6),
+    ('SCALE', "Geometry", "Step 1: every object at scale 1, 1, 1, and every face facing the way it is seen from",
+     'FULLSCREEN_ENTER', 6),
     ('ORIGIN', "Origin", "Step 2: each model's origin, by its mount or picked in the preview", 'OBJECT_ORIGIN', 5),
     ('HIERARCHY', "Hierarchy", "Step 3: group the objects standing on each floor plane", 'OUTLINER', 3),
     ('FRONT', "Front", "Step 4: pick each model's front face in the preview", 'ORIENTATION_LOCAL', 4),
@@ -35,7 +37,7 @@ STAGE_ITEMS = [
     ('MATERIALS', "Materials", "Step 6: material and texture names", 'MATERIAL', 1),
     ('EXPORT', "Export", "Step 7: shaders must be flat (image textures only) before USDZ export", 'EXPORT', 2),
 ]
-STAGE_KINDS = {'SCALE': {'SCALE'}, 'ORIGIN': {'ORIGIN'}, 'HIERARCHY': {'PLACE'}, 'FRONT': {'FRONT'}, 'OBJECTS': {'OBJECT'},
+STAGE_KINDS = {'SCALE': {'SCALE', 'NORMALS'}, 'ORIGIN': {'ORIGIN'}, 'HIERARCHY': {'PLACE'}, 'FRONT': {'FRONT'}, 'OBJECTS': {'OBJECT'},
                'MATERIALS': {'MATERIAL', 'TEXTURE'}, 'EXPORT': {'FLATTEN'}}
 
 ROLE_ITEMS = [

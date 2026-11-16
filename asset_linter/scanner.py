@@ -2,7 +2,7 @@
 
 import bpy
 
-from . import front, hierarchy, isolate, origin
+from . import front, hierarchy, isolate, normals, origin
 
 IMAGE_NODE_TYPES = {'TEX_IMAGE', 'TEX_ENVIRONMENT'}
 IMAGE_TYPES = {'IMAGE', 'MULTILAYER', 'UV_TEST'}
@@ -229,6 +229,13 @@ def _scan(context, state):
         item.obj = obj
         item.instance_key = _instance_key(obj)
         item.instances = shared.get(item.instance_key, 1)
+    for obj in objects:
+        if normals.applies(obj):
+            item = state.items.add()
+            item.kind = 'NORMALS'
+            item.obj = obj
+            item.instance_key = _instance_key(obj)
+            item.instances = shared.get(item.instance_key, 1)
     for obj in objects:
         if front.applies(obj, s):
             item = state.items.add()

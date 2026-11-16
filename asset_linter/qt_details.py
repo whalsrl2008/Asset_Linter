@@ -4,12 +4,12 @@ import bpy
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import flatten, front, i18n, matconv, navigation, operators, origin, rules, scale, scanner
+from . import flatten, front, i18n, matconv, navigation, normals, operators, origin, rules, scale, scanner
 from .properties import OBJECT_KINDS, ROLE_ITEMS
 
 KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader (export check)",
                'PLACE': "Placement (hierarchy)", 'FRONT': "Front", 'ORIGIN': "Origin",
-               'SCALE': "Scale"}
+               'SCALE': "Scale", 'NORMALS': "Normals"}
 STATUS_LABELS = {cv.OK: "OK", cv.WARNING: "Warning", cv.ERROR: "Error"}
 _SIMPLE_TYPES = (str, int, float, bool)
 
@@ -199,7 +199,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
             row = QtWidgets.QHBoxLayout()
             suggestion = self._value(evaluation.suggestion)
             suggestion.setObjectName("suggestion")
-            fixes = item.kind in {'FRONT', 'ORIGIN', 'SCALE'}
+            fixes = item.kind in {'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'}
             apply = QtWidgets.QPushButton("Fix" if fixes else ("Set" if item.is_wall else "Group")
                                           if placement else "Apply")
             if item.kind == 'FRONT':
@@ -212,6 +212,9 @@ class DetailsPanel(QtWidgets.QScrollArea):
                 apply.setToolTip("Scale the data and set the object back to 1, 1, 1; nothing moves on screen "
                                  "(instances follow)")
                 apply.clicked.connect(self._fix_scale)
+            elif item.kind == 'NORMALS':
+                apply.setToolTip("Flip the faces facing the wrong way (instances share the mesh)")
+                apply.clicked.connect(self._fix_scale)  # the same apply-and-rescan
             elif placement:
                 apply.setToolTip("Set ifc_class = IfcWall" if item.is_wall else
                                  "Put the floor plane and this object under the space empty (created when missing)")
@@ -233,7 +236,9 @@ class DetailsPanel(QtWidgets.QScrollArea):
         if item.kind == 'SCALE':
             form.addRow("Scale", self._value(scale.text(scale.scale_of(target))))
             self._scale_buttons(form, target)
-        if item.kind not in {'FLATTEN', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE'}:
+        if item.kind == 'NORMALS':
+            self._normals_row(form, target)
+        if item.kind not in {'FLATTEN', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'}:
             form.addRow("Expected", self._value(rules.expected(item, s)))
         if item.kind == 'TEXTURE':
             usage = QtWidgets.QComboBox()
@@ -270,6 +275,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
                                               else "Set by hand" if item.kind == 'ORIGIN' and origin.is_manual(target)
                                               else "Where its mount puts it" if item.kind == 'ORIGIN'
                                               else "Scale 1, 1, 1" if item.kind == 'SCALE'
+                                              else "Every face facing the right way" if item.kind == 'NORMALS'
                                               else "Wall, not grouped into a space" if item.is_wall
                                               else "Grouped" if placement and item.used_in
                                               else "Not on a floor plane" if placement
@@ -556,6 +562,36 @@ class DetailsPanel(QtWidgets.QScrollArea):
             origin.set_auto(obj)
             bpy.ops.ed.undo_push(message="Asset Linter: Origin Auto")
         self.on_change(f"Origin of {obj.data.name}: checked by its mount again")
+
+    def _normals_row(self, form, obj):
+        """Which way the faces should point: guessed, or set in the custom property "normals"."""
+        result = normals.check(obj)
+        if result is None:
+            return
+        combo = QtWidgets.QComboBox()
+        combo.addItem(f"Auto ({result.expected})" if result.guessed else "Auto", "")
+        combo.addItem("Outward", normals.OUTWARD)
+        combo.addItem("Inward", normals.INWARD)
+        combo.setCurrentIndex(0 if result.guessed else combo.findData(result.expected))
+        combo.setToolTip("Outward for objects seen from outside, inward for an interior seen from inside (a room).\n"
+                         "Auto: inward for an IfcSpace or a closed mesh with other objects inside it.\n"
+                         "Stored in the custom property 'normals'.")
+        combo.currentIndexChanged.connect(lambda _i: self._set_normals(combo.currentData()))
+        form.addRow("Normals", combo)
+        shape = "Closed mesh" if result.closed else "Open mesh: only faces against their neighbours count"
+        form.addRow("Shape", self._value(shape))
+
+    def _set_normals(self, direction):
+        obj = self._target()
+        if obj is None:
+            return
+        with bpy.context.temp_override(**self.override()):
+            if direction:
+                obj[normals.KEY] = direction
+            elif normals.KEY in obj:
+                del obj[normals.KEY]
+            bpy.ops.ed.undo_push(message="Asset Linter: Normals")
+        self.on_change(f"Normals: {direction or 'auto'}")
 
     def _scale_buttons(self, form, obj):
         """The two ways out when the scale can't simply be applied: split the instances, or reset the value."""

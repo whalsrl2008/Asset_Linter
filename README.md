@@ -43,6 +43,8 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
    | **6 Materials** | 머티리얼·텍스처 이름 | 머티리얼, 텍스처 |
    | **7 Export** | USDZ로 내보내기 전 **Flatten** 여부 | 머티리얼 |
 
+   **Geometry 단계 — 노멀:** 면은 보이는 쪽을 향해야 합니다. 물체는 바깥쪽, 안에서 보는 실내 공간(방)은 안쪽입니다. 다른 오브젝트를 통째로 품은 닫힌 메시나 IfcSpace는 실내로 추정하고, 상세 패널의 **Normals**(Auto / Outward / Inward, 커스텀 프로퍼티 `normals`)로 바꿀 수 있습니다. 닫힌 메시는 기대 방향과 다른 면, 열린 메시는 이웃 면과 반대인 소수 쪽 면이 오류이고, Fix는 그 면만 뒤집습니다(인스턴스는 함께). 와이어·바운드 표시나 렌더 제외 오브젝트는 검사하지 않습니다.
+
    **Scale 단계 (Scale Normalize):**
    - 스케일(Delta Scale 포함)이 1, 1, 1이 아닌 오브젝트는 **오류**입니다. 음수 스케일(미러)도 같습니다. 오류가 남아 있으면 Export USDZ가 막힙니다(Export Anyway로만 통과).
    - **Fix**는 스케일을 데이터에 굽고 오브젝트 스케일을 1로 돌립니다. 화면에서는 아무것도 움직이지 않고, 자식도 제자리에 있습니다. 미러였으면 면 방향(노멀)도 바로잡습니다. Empty는 표시 크기에 반영합니다.

@@ -144,7 +144,7 @@ class ASSETLINTER_OT_apply_suggestion(Operator):
             _report(self, {'INFO'}, f"Moved {fixed} origin(s)")
         elif state.stage == 'SCALE':
             rescan_keeping_stage(context, state)
-            _report(self, {'INFO'}, f"Applied the scale of {fixed} object(s)")
+            _report(self, {'INFO'}, f"Fixed the geometry of {fixed} object(s)")
         elif state.stage == 'FRONT':
             _report(self, {'INFO'}, f"Turned {fixed} model(s)")
         else:

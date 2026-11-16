@@ -61,7 +61,7 @@ def focus_of(state, view_layer):
     if not 0 <= state.active_index < len(state.items):
         return set(), None
     item = state.items[state.active_index]
-    if item.kind in {'OBJECT', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE'}:
+    if item.kind in {'OBJECT', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'}:
         return ({o.name for o in related(item.obj, view_layer)} if item.obj else set()), None
     material = item.mat
     if material is None:

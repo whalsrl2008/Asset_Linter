@@ -32,10 +32,11 @@ def korean():
 
 KO = {
     # Steps and kinds
-    "Scale": "스케일", "Origin": "원점", "Hierarchy": "계층", "Front": "정면", "Objects": "오브젝트",
+    "Scale": "스케일", "Geometry": "지오메트리", "Normals": "노멀", "Origin": "원점", "Hierarchy": "계층", "Front": "정면", "Objects": "오브젝트",
     "Materials": "머티리얼", "Export": "내보내기", "Object": "오브젝트", "Material": "머티리얼", "Texture": "텍스처",
     "Placement": "배치", "Placement (hierarchy)": "배치 (계층)", "Shader (export check)": "셰이더 (내보내기 검사)",
-    "Step 1: Scale Normalize, every object at scale 1, 1, 1": "1단계: 스케일 정리. 모든 오브젝트를 스케일 1, 1, 1로",
+    "Step 1: every object at scale 1, 1, 1, and every face facing the way it is seen from":
+        "1단계: 모든 오브젝트를 스케일 1, 1, 1로, 모든 면이 보이는 쪽을 향하게",
     "Step 2: each model's origin, by its mount or picked in the preview":
         "2단계: 모델마다 원점. 설치 위치(mount) 규칙대로, 또는 미리보기에서 직접 지정",
     "Step 3: group the objects standing on each floor plane": "3단계: 바닥 위 오브젝트를 공간으로 묶기",
@@ -177,6 +178,26 @@ KO = {
     "Choose where to save in the Blender window": "Blender 창에서 저장 위치를 고르세요",
     "Split by scale and applied": "스케일별로 분리 후 적용됨", "Scale reset to 1, 1, 1": "스케일을 1, 1, 1로 되돌림",
     "box center": "상자 중심",
+    "All faces point inward": "모든 면이 안쪽을 향함",
+    "All faces point outward: an interior is seen from inside": "모든 면이 바깥을 향함: 실내 공간은 안에서 보므로 안쪽이어야 함",
+    "Every face facing the right way": "모든 면이 올바른 쪽을 향함",
+    "Flip the faces facing the wrong way (instances share the mesh)": "잘못된 쪽을 향한 면 뒤집기 (인스턴스도 함께)",
+    "Outward": "바깥쪽", "Inward": "안쪽", "Shape": "형태", "Closed mesh": "닫힌 메시",
+    "Open mesh: only faces against their neighbours count": "열린 메시: 이웃 면과 반대인 면만 검사",
+    "Expected: faces point the way the mesh is seen from": "규칙: 면이 보이는 쪽을 향함",
+    "Outward for objects seen from outside, inward for an interior seen from inside (a room).\n"
+    "Auto: inward for an IfcSpace or a closed mesh with other objects inside it.\n"
+    "Stored in the custom property 'normals'.":
+        "밖에서 보는 물체는 바깥쪽, 안에서 보는 실내 공간(방)은 안쪽.\n"
+        "자동: IfcSpace이거나 다른 오브젝트를 안에 품은 닫힌 메시면 안쪽.\n"
+        "커스텀 프로퍼티 'normals'에 저장됩니다.",
+    "Faces should point the way the mesh is seen from: outward for objects, inward for an interior seen from inside "
+    "(a room). The direction is guessed (a closed mesh with other objects inside it, or an IfcSpace, is an interior) "
+    "or set in Normals in the details.":
+        "면은 보이는 쪽을 향해야 합니다: 물체는 바깥쪽, 안에서 보는 실내 공간(방)은 안쪽. 방향은 추정하거나"
+        "(다른 오브젝트를 품은 닫힌 메시나 IfcSpace는 실내) 상세 패널의 노멀에서 정합니다.",
+    "Fix flips the wrong faces; instances share the mesh and are fixed together.":
+        "Fix는 잘못된 면을 뒤집습니다. 인스턴스는 메시를 공유해서 함께 고쳐집니다.",
     "Names and their rules (prefixes, codes) are always English.": "이름과 이름 규칙(접두사, 코드)은 항상 영어입니다.",
     "Nothing left to check": "더 검사할 것이 없음", "Convention loaded": "컨벤션을 불러옴",
     "Nothing to export: no object matches the limits": "내보낼 것 없음: 조건에 맞는 오브젝트가 없음",
@@ -297,6 +318,12 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
     # Blender panel
     (r"^(\d) (\w+)$", lambda m: f"{m.group(1)} {tr(m.group(2))}"),
     (r"^Next: (.+)$", lambda m: f"다음: {tr(m.group(1))}"),
+    (r"^(\d+) of (\d+) faces face the wrong way$", r"면 \2개 중 \1개가 잘못된 쪽을 향함"),
+    (r"^Flip (\d+) faces?$", r"면 \1개 뒤집기"),
+    (r"^Fixed the geometry of (\d+) (item|object)\(s\)$", r"지오메트리 고침: \1개"),
+    (r"^Normals: (.+)$", lambda m: f"노멀: {tr(m.group(1).title()) if m.group(1) != 'auto' else '자동'}"),
+    (r"^(outward|inward)( \(guessed\))?$", lambda m: ("바깥쪽" if m.group(1) == "outward" else "안쪽")
+     + (" (추정)" if m.group(2) else "")),
     (r"^Type: (.+)$", lambda m: f"종류: {tr(m.group(1))}"),
     (r"^Used by: (.+)$", r"사용하는 오브젝트: \1"),
     (r"^Used in: (.+)$", r"사용하는 머티리얼: \1"),
@@ -321,7 +348,8 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
      lambda m: f"오브젝트 {m.group(1)}개를 {m.group(2)}(으)로 내보냄" + (f" (텍스처 {m.group(4)}개 구움)" if m.group(3) else "")),
 )]
 
-_FACES = {"bottom face": "아랫면", "top face": "윗면", "wall side face": "벽 쪽 옆면",
+_FACES = {"Closed": "닫힘", "Open": "열림", "faces agree with their neighbours": "이웃 면과 방향 일치",
+          "bottom face": "아랫면", "top face": "윗면", "wall side face": "벽 쪽 옆면",
           "a side face (no wall within reach)": "옆면 (가까운 벽 없음)"}
 _MOUNTS = {"floor": "바닥", "wall": "벽", "ceiling": "천장", "floor, guessed": "바닥, 추정",
            "wall, guessed": "벽, 추정", "ceiling, guessed": "천장, 추정", "auto": "자동"}

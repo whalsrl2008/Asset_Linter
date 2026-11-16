@@ -11,7 +11,7 @@ COLUMNS = ("Type", "Name", "Status", "Issue", "Suggestion", "Info")
 COL_NAME, COL_STATUS, COL_SUGGESTION = 1, 2, 4
 KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader",
                'PLACE': "Placement", 'FRONT': "Front", 'ORIGIN': "Origin",
-               'SCALE': "Scale"}
+               'SCALE': "Scale", 'NORMALS': "Normals"}
 STATUS_WORST = (cv.ERROR, cv.WARNING, cv.OK)
 STATUS_LABELS = {cv.OK: "OK", cv.WARNING: "Warning", cv.ERROR: "Error"}
 STATUS_RANK = {cv.ERROR: 0, cv.WARNING: 1, cv.OK: 2}
@@ -109,7 +109,7 @@ class Row:
         self.info = rules.info_text(item) if target else ""
         self.has_help = any(rules.issue_help(message, s) for message in self.issues)
         # Alt+D duplicates share data: the first one leads a collapsible group of them.
-        self.instance_key = item.instance_key if item.kind in {'OBJECT', 'FRONT', 'ORIGIN', 'SCALE'} and item.instances > 1 else ""
+        self.instance_key = item.instance_key if item.kind in {'OBJECT', 'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'} and item.instances > 1 else ""
         self.instances = 1
         self.lead = False  # leads a group of instances
         self.member = False  # shown under its group's lead
@@ -733,8 +733,8 @@ class SheetWindow(QtWidgets.QWidget):
         self.apply_selected_button.setText(i18n.tr("Group Selected" if grouping else "Apply to Selected"))
         self.apply_visible_button.setText(i18n.tr("Group All Visible" if grouping else "Apply All Visible"))
         if state.stage == 'SCALE':
-            tip = ("Apply each object's scale to its data; nothing moves on screen. Instances at different "
-                   "scales and armatures are left to you")
+            tip = ("Apply each object's scale to its data and flip faces facing the wrong way; nothing moves on "
+                   "screen. Instances at different scales and armatures are left to you")
         elif state.stage == 'ORIGIN':
             tip = ("Move each origin where its mount puts it. Origins set by hand are left alone; "
                    "click a point in the preview to set one")
@@ -873,7 +873,7 @@ class SheetWindow(QtWidgets.QWidget):
                 bpy.ops.ed.undo_push(message="Asset Linter: " + ("Group" if grouping else "Apply Suggestions"))
         _redraw_blender()
         verb = {'HIERARCHY': "Grouped", 'FRONT': "Turned", 'ORIGIN': "Moved the origin of",
-                'SCALE': "Applied the scale of"}.get(state.stage, "Renamed")
+                'SCALE': "Fixed the geometry of"}.get(state.stage, "Renamed")
         self.refresh(f"{verb} {fixed} item(s)")
 
 

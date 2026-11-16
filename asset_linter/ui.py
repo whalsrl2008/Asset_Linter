@@ -114,7 +114,7 @@ def _details(layout, state, s):
     box.prop(target, "name", text="", icon=rules.kind_icon(item))
 
     col = box.column(align=True)
-    if item.kind in {'PLACE', 'FRONT', 'ORIGIN', 'SCALE'}:
+    if item.kind in {'PLACE', 'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'}:
         col.label(text=rules.info_text(item))
     elif item.kind == 'OBJECT':
         kind = "Skinned Mesh" if rules.is_skinned(target) else target.type.title()
@@ -134,6 +134,8 @@ def _details(layout, state, s):
     elif item.kind == 'FRONT':
         col.label(text=f"Expected: front faces {s.front_axis}", icon='INFO')
         _front_buttons(box.column(), target, s)
+    elif item.kind == 'NORMALS':
+        col.label(text="Expected: faces point the way the mesh is seen from", icon='INFO')
     elif item.kind == 'SCALE':
         col.label(text="Expected: scale 1, 1, 1", icon='INFO')
         row = box.row(align=True)
@@ -159,6 +161,8 @@ def _details(layout, state, s):
         box.label(text=f"Front faces {s.front_axis}", icon='CHECKMARK')
     elif item.kind == 'SCALE':
         box.label(text="Scale 1, 1, 1", icon='CHECKMARK')
+    elif item.kind == 'NORMALS':
+        box.label(text="Every face facing the right way", icon='CHECKMARK')
     elif item.kind == 'ORIGIN':
         box.label(text="Set by hand" if origin.is_manual(target) else "Where its mount puts it", icon='CHECKMARK')
     elif item.kind == 'PLACE':

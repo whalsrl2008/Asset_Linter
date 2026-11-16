@@ -137,8 +137,8 @@ def texture(mat, img, target, x=-600, y=300):
 
 
 # MARK: 1 Scale ----------------------------------------------------------------------------------------------
-c = section("1 Scale", "Scale 단계: 스케일이 1, 1, 1이 아닌 오브젝트. Fix는 스케일을 데이터에 굽고 1로 되돌림"
-                       "(화면상 변화 없음).")
+c = section("1 Geometry", "Geometry 단계: 스케일이 1, 1, 1이 아닌 오브젝트와 잘못된 쪽을 향한 면(노멀). "
+                          "Fix는 스케일을 데이터에 굽거나 면을 뒤집음(화면상 변화 없음).")
 X = 20
 obj("SM_ETC_ScaleOk01", c, (X, 0, 0))
 note(c, "SM_ETC_ScaleOk01", "OK")
@@ -167,6 +167,44 @@ group.scale = (3, 3, 3)
 kid = obj("SM_ETC_ScaleChild01", c, (0, 0, 0))
 kid.parent = group
 note(c, "ScaleGroup01", "Empty 스케일 3 → Fix: 표시 크기 ×3, 자식(SM_ETC_ScaleChild01)은 제자리")
+
+
+def flipped(name, size=(0.4, 0.4, 0.4), faces=None, plane=False):
+    """A box (or a 2x2 plane) with some faces turned the wrong way."""
+    import bmesh
+    mesh = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    if plane:
+        bmesh.ops.create_grid(bm, x_segments=2, y_segments=2, size=0.5)
+    else:
+        bmesh.ops.create_cube(bm, size=1)
+        bmesh.ops.scale(bm, vec=size, verts=bm.verts)
+        bmesh.ops.translate(bm, vec=(0, 0, size[2] / 2), verts=bm.verts)
+    bm.faces.ensure_lookup_table()
+    for index in (range(len(bm.faces)) if faces is None else faces):
+        bm.faces[index].normal_flip()
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.uv_layers.new(name="UVMap")
+    return mesh
+
+
+Y = -4  # the normals cases, a row behind the scale ones
+obj("SM_ETC_NormalsInsideOut01", c, (X, Y, 0), data=flipped("InsideOut"))
+note(c, "SM_ETC_NormalsInsideOut01", "오류 'All faces point inward' → Fix로 6면 모두 뒤집음")
+mixed_mesh = flipped("Mixed", faces=(2,))
+obj("SM_ETC_NormalsMixed01", c, (X + 1, Y, 0), data=mixed_mesh)
+obj("SM_ETC_NormalsMixed01.001", c, (X + 2, Y, 0), data=mixed_mesh)
+note(c, "SM_ETC_NormalsMixed01 (+ .001)", "오류 '1 of 6 faces face the wrong way', 한 줄(×2) → Fix 한 번에 두 인스턴스")
+obj("SM_ETC_NormalsPlane01", c, (X + 3, Y, 0), data=flipped("Plane", faces=(0,), plane=True))
+note(c, "SM_ETC_NormalsPlane01", "열린 메시: 이웃과 반대인 면 1개만 오류 '1 of 4 faces …' (넓은 쪽 방향으로 맞춤)")
+obj("SM_STR_NormalsRoom01", c, (X + 6, Y - 4, 0), data=flipped("Room", size=(4, 4, 3)))
+obj("SM_FUR_NormalsInRoom01", c, (X + 6, Y - 4, 0))
+note(c, "SM_STR_NormalsRoom01", "OK: 노멀이 안쪽인 방. 가구를 안에 품고 있어 실내로 추정 (상세 패널 Normals: Auto (inward))")
+obj("SM_STR_NormalsHall01", c, (X + 12, Y - 4, 0), data=flipped("Hall", size=(4, 4, 3), faces=()))
+obj("SM_FUR_NormalsInHall01", c, (X + 12, Y - 4, 0))
+note(c, "SM_STR_NormalsHall01", "오류 'All faces point outward: an interior …' (가구를 품은 방인데 바깥쪽). "
+                               "밖에서 보는 물체라면 상세 패널 Normals를 Outward로 → OK")
 
 # MARK: 2 Origin ---------------------------------------------------------------------------------------------
 c = section("2 Origin", "Origin 단계: mount(바닥/벽/천장) 규칙. 미리보기의 27개 점을 클릭하면 원점을 직접 지정.")

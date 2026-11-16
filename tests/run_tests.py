@@ -955,7 +955,7 @@ def test_scale():
         bpy.ops.asset_linter.export_usdz('EXEC_DEFAULT', filepath=path)
         raise AssertionError("export should be refused while scales have errors")
     except RuntimeError as error:
-        assert "(Scale" in str(error), error
+        assert "(Geometry" in str(error), error
 
     points = {o.name: world(o) for o in (big, twin, child, mirror)}
     normal = mirror.matrix_world.to_3x3() @ mirror.data.polygons[0].normal
@@ -1374,10 +1374,82 @@ def test_i18n():
         i18n.language = saved
 
 
+def test_normals():
+    """Faces point the way the mesh is seen from: outward, or inward for an interior (a room)."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+    import bmesh
+    from asset_linter import normals
+
+    def mesh_object(name, make, location=(0, 0, 0), flip=(), data=None):
+        if data is None:
+            data = bpy.data.meshes.new(name)
+            bm = bmesh.new()
+            make(bm)
+            bm.faces.ensure_lookup_table()
+            for index in flip:
+                bm.faces[index].normal_flip()
+            bm.to_mesh(data)
+            bm.free()
+        obj = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(obj)
+        obj.location = location
+        return obj
+
+    def cube(size=1.0):
+        return lambda bm: bmesh.ops.create_cube(bm, size=size)
+
+    def grid(bm):
+        bmesh.ops.create_grid(bm, x_segments=2, y_segments=2, size=1)
+
+    good = mesh_object("SM_ETC_Good01", cube(), (0, 0, 0))
+    inside_out = mesh_object("SM_ETC_InsideOut01", cube(), (3, 0, 0), flip=range(6))
+    one_face = mesh_object("SM_ETC_OneFace01", cube(), (6, 0, 0), flip=(2,))
+    twin = mesh_object("SM_ETC_OneFace01.001", None, (8, 0, 0), data=one_face.data)
+    plane = mesh_object("SM_ETC_Plane01", grid, (0, 6, 0), flip=(0,))
+    room = mesh_object("SM_STR_Room01", cube(10), (30, 0, 0), flip=range(6))  # seen from inside
+    mesh_object("SM_FUR_InRoom01", cube(0.5), (30, 0, 0))                    # something in the room
+    outward_room = mesh_object("SM_STR_Hall01", cube(10), (60, 0, 0))
+    mesh_object("SM_FUR_InHall01", cube(0.5), (60, 0, 0))
+    bpy.context.view_layer.update()
+
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    rows = {i.obj.name: i for i in state.items if i.kind == 'NORMALS'}
+
+    def ev(obj):
+        return rules.evaluate(rows[obj.name], s)
+
+    assert ev(good).status == cv.OK
+    assert ev(inside_out).issues[0][1] == "All faces point inward" and ev(inside_out).suggestion == "Flip 6 faces"
+    assert ev(one_face).issues[0][1] == "1 of 6 faces face the wrong way", ev(one_face).issues
+    assert ev(plane).issues[0][1] == "1 of 4 faces face the wrong way", ev(plane).issues  # the open grid's minority
+    result = normals.check(room)
+    assert result.expected == normals.INWARD and result.guessed and ev(room).status == cv.OK  # an interior
+    assert ev(outward_room).issues[0][1] == "All faces point outward: an interior is seen from inside"
+    # Set by hand: the hall is an object seen from outside after all.
+    outward_room[normals.KEY] = normals.OUTWARD
+    assert ev(outward_room).status == cv.OK and not normals.check(outward_room).guessed
+
+    # Fix: the wrong faces turn; the instance shares the mesh and is fixed with it.
+    state.stage = 'SCALE'
+    assert bpy.ops.asset_linter.apply_suggestion('EXEC_DEFAULT', mode='VISIBLE') == {'FINISHED'}
+    rows = {i.obj.name: i for i in state.items if i.kind == 'NORMALS'}
+    left = [(n, rules.evaluate(i, s).issues) for n, i in rows.items() if rules.evaluate(i, s).status != cv.OK]
+    assert left == [], left
+    assert normals.check(twin).wrong == () and normals.check(room).wrong == ()
+    # The interior stayed inward: Recalculate Outside alone would have turned it inside out.
+    bm = bmesh.new()
+    bm.from_mesh(room.data)
+    center = sum((v.co for v in bm.verts), room.data.vertices[0].co * 0) / len(bm.verts)
+    assert all(f.normal.dot(f.calc_center_median() - center) < 0 for f in bm.faces)
+    bm.free()
+
+
 asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
-             test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights, test_i18n):
+             test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights, test_i18n, test_normals):
     try:
         test()
         print(f"PASS {test.__name__}")

@@ -8,7 +8,7 @@ from typing import NamedTuple
 import bpy
 
 from . import conventions as cv
-from . import flatten, front, hierarchy, matconv, origin, scale, scanner
+from . import flatten, front, hierarchy, matconv, normals, origin, scale, scanner
 from .properties import OBJECT_KINDS, ROLE_LABELS, STAGE_ITEMS, STAGE_KINDS
 
 # Trailing words in texture names that the usage suffix replaces (wood_diff_4k -> T_Wood_D).
@@ -620,6 +620,11 @@ def issue_help(message, s):
                 "Make Single User & Apply: each scale gets its own copy of the mesh, then the scale is applied "
                 "(instances at the same scale keep sharing one); nothing moves on screen.\n"
                 "Reset to 1, 1, 1: sets the value only; the object changes size on screen.")
+    if "faces point" in text or "face the wrong way" in text:
+        return ("Faces should point the way the mesh is seen from: outward for objects, inward for an interior "
+                "seen from inside (a room). The direction is guessed (a closed mesh with other objects inside it, "
+                "or an IfcSpace, is an interior) or set in Normals in the details.\n"
+                "Fix flips the wrong faces; instances share the mesh and are fixed together.")
     if "armature" in text and "scale" in text:
         return "Bones, poses and the meshes the armature deforms all follow its scale, so it is left to you."
     if "variant number" in text:
@@ -864,6 +869,19 @@ def _evaluate_scale(item):
     return Evaluation(cv.ERROR, issues, "Apply scale")
 
 
+def _evaluate_normals(item):
+    result = normals.check(item.target)
+    if result is None or not result.wrong:
+        return Evaluation(cv.OK, [], "")
+    count = len(result.wrong)
+    if count == result.faces:
+        message = "All faces point inward" if result.expected == normals.OUTWARD else \
+            "All faces point outward: an interior is seen from inside"
+    else:
+        message = f"{count} of {result.faces} faces face the wrong way"
+    return Evaluation(cv.ERROR, [(cv.ERROR, message)], f"Flip {count} face{'s' if count > 1 else ''}")
+
+
 def _evaluate_origin(item, s):
     rule = origin.check(item.target, s)
     if rule is None or rule.ok:
@@ -905,6 +923,8 @@ def apply_fix(item, s):
         return True
     if item.kind == 'SCALE':
         return scale.fix(item.target)
+    if item.kind == 'NORMALS':
+        return normals.fix(item.target)
     if item.kind == 'ORIGIN':
         rule = origin.check(item.target, s)
         if rule is None or rule.ok:
@@ -934,6 +954,8 @@ def evaluate(item, s, with_suggestion=True):
         return _evaluate_origin(item, s)
     if item.kind == 'SCALE':
         return _evaluate_scale(item)
+    if item.kind == 'NORMALS':
+        return _evaluate_normals(item)
     if item.kind == 'FLATTEN':
         issues = [(issue.severity, issue.message) for issue in flatten.check(target)]
         return Evaluation(cv.status_of(issues), issues, "")
@@ -970,6 +992,12 @@ def info_text(item):
         if item.is_plane:
             return f"Floor plane · {item.members} object(s) on it"
         return f"On {item.used_in}" if item.used_in else "Not on a floor plane"
+    if item.kind == 'NORMALS':
+        result = normals.check(target)
+        shape = "Closed" if result.closed else "Open"
+        facing = f"{result.expected} (guessed)" if result.guessed else result.expected
+        text = f"{shape} · {facing}" if result.closed else f"{shape} · faces agree with their neighbours"
+        return f"{text} · {item.instances} instances" if item.instances > 1 else text
     if item.kind == 'SCALE':
         text = f"Scale {scale.text(scale.scale_of(target))} · {target.type.title()}"
         return f"{text} · {item.instances} instances" if item.instances > 1 else text
