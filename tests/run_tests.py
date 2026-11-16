@@ -534,9 +534,249 @@ def test_isolate():
     assert not bpy.context.scene.asset_linter.isolate
 
 
+
+def test_hierarchy():
+    from mathutils import Vector
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+    from mathutils import Vector
+
+    def plane(name, location, size=2.0):
+        mesh = bpy.data.meshes.new(name)
+        h = size / 2
+        mesh.from_pydata([(-h, -h, 0), (h, -h, 0), (h, h, 0), (-h, h, 0)], [], [(0, 1, 2, 3)])
+        obj = bpy.data.objects.new(name, mesh)
+        obj.location = location
+        scene.collection.objects.link(obj)
+        return obj
+
+    def box(name, location, mesh=None, offset=(0, 0, 0)):
+        if mesh is None:
+            mesh = bpy.data.meshes.new(name)
+            ox, oy, oz = offset
+            verts = [(x * 0.2 + ox, y * 0.2 + oy, z * 0.4 + oz) for x in (-1, 1) for y in (-1, 1) for z in (0, 1)]
+            mesh.from_pydata(verts, [], [(0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6)])
+        obj = bpy.data.objects.new(name, mesh)
+        obj.location = location
+        scene.collection.objects.link(obj)
+        return obj
+
+    living = plane("SLB_Living", (0, 0, 0))
+    upper = plane("SLB_Upper", (0, 0, 3))
+    kitchen = plane("SLB_Kitchen.001", (5, 0, 0))
+    chair = box("SM_Chair", (0.5, 0.5, 0))
+    lamp = box("SM_Lamp", (-0.5, 0.2, 2.7))  # ceiling of the living room, below the upper floor
+    table = box("SM_Table", (0.2, -0.3, 3))
+    chair2 = box("SM_Chair_02", (5.3, 0.1, 0), mesh=chair.data)
+    chair3 = box("SM_Chair_03", (-0.4, -0.4, 0), mesh=chair.data)
+    stray = box("SM_Stray", (0.1, 0.1, 0), offset=(3, 0, 0))  # origin 3 m away from its geometry
+    outside = box("SM_Outside", (20, 0, 0))
+    leg = box("SM_Leg", (0, 0, 0))
+    leg.parent = chair  # moves with its root, not on its own
+    bpy.context.view_layer.update()
+
+    from asset_linter import hierarchy
+    assert hierarchy.origin_outside(stray) and not hierarchy.origin_outside(chair)
+
+    s.floor_pattern = "SLB_*"
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    place = {i.obj.name: i for i in state.items if i.kind == 'PLACE'}
+    assert set(place) == {"SLB_Living", "SLB_Upper", "SLB_Kitchen.001", "SM_Chair", "SM_Lamp", "SM_Table",
+                          "SM_Chair_02", "SM_Chair_03", "SM_Stray", "SM_Outside"}, sorted(place)
+    on = {name: item.used_in for name, item in place.items() if not item.is_plane}
+    assert on == {"SM_Chair": "SLB_Living", "SM_Lamp": "SLB_Living", "SM_Table": "SLB_Upper",
+                  "SM_Chair_02": "SLB_Kitchen.001", "SM_Chair_03": "SLB_Living",
+                  "SM_Stray": "", "SM_Outside": ""}, on
+    assert place["SLB_Living"].members == 3
+    assert rules.evaluate(place["SM_Stray"], s).status == cv.WARNING
+    assert rules.evaluate(place["SM_Outside"], s).status == cv.OK
+    assert rules.evaluate(place["SM_Chair"], s).suggestion == "SPC_Living"
+    assert rules.evaluate(place["SLB_Kitchen.001"], s).suggestion == "SPC_Kitchen"
+
+    # Instances: the three chairs share one mesh.
+    counts = {i.obj.name: i.instances for i in state.items if i.kind == 'OBJECT'}
+    assert counts["SM_Chair"] == counts["SM_Chair_02"] == counts["SM_Chair_03"] == 3 and counts["SM_Table"] == 1
+
+    state.stage = 'HIERARCHY'
+    before = {obj.name: obj.matrix_world.copy() for obj in scene.objects if obj != stray}
+    stray_points = [stray.matrix_world @ v.co for v in stray.data.vertices]
+    assert bpy.ops.asset_linter.apply_suggestion('EXEC_DEFAULT', mode='VISIBLE') == {'FINISHED'}
+    assert state.stage == 'HIERARCHY'
+    space = bpy.data.objects["SPC_Living"]
+    assert space.type == 'EMPTY' and space["ifc_class"] == "IfcSpace"
+    assert living.parent == space and chair.parent == space and lamp.parent == space and chair3.parent == space
+    assert leg.parent == chair
+    assert table.parent == bpy.data.objects["SPC_Upper"] and chair2.parent == bpy.data.objects["SPC_Kitchen"]
+    assert stray.parent is None and outside.parent is None
+    for name, matrix in before.items():
+        moved = (bpy.data.objects[name].matrix_world.translation - matrix.translation).length
+        assert moved < 1e-5, (name, moved)
+    # The stray origin moved to the bottom center of its geometry, which stayed where it was.
+    assert (stray.matrix_world.translation - Vector((3.1, 0.1, 0))).length < 1e-5
+    assert all((stray.matrix_world @ v.co - p).length < 1e-5 for v, p in zip(stray.data.vertices, stray_points))
+    remaining = [(i.obj.name, rules.evaluate(i, s).issues) for i in state.items
+                 if i.kind == 'PLACE' and rules.evaluate(i, s).status != cv.OK]
+    assert remaining == [], remaining
+    # Grouping twice changes nothing.
+    count = len(bpy.data.objects)
+    bpy.ops.asset_linter.apply_suggestion('EXEC_DEFAULT', mode='VISIBLE')
+    assert len(bpy.data.objects) == count
+    # The space empties pass the object naming step (IfcSpace -> SPC_).
+    spaces = [i for i in state.items if i.kind == 'OBJECT' and i.obj.name.startswith("SPC_")]
+    assert len(spaces) == 3 and all(rules.evaluate(i, s).status == cv.OK for i in spaces)
+
+
+def test_origin():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    s = scene.asset_linter_conv
+    from mathutils import Vector
+    from asset_linter import origin
+
+    def box(name, center, size=(0.4, 0.2, 0.6), data=None):
+        if data is None:
+            data = bpy.data.meshes.new(name)
+            sx, sy, sz = (v / 2 for v in size)
+            cx, cy, cz = center
+            verts = [(cx + x * sx, cy + y * sy, cz + z * sz) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+            data.from_pydata(verts, [], [(0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6),
+                                         (0, 2, 6, 4), (1, 3, 7, 5)])
+        obj = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(obj)
+        return obj
+
+    def world_points(obj):
+        return [obj.matrix_world @ v.co for v in obj.data.vertices]
+
+    # A wall along x = 0 (a thin box), and objects placed relative to it.
+    wall = box("WAL_North", (0, 0, 1.5), size=(0.2, 6, 3))
+    switch = box("SW_Light", (0.1 + 0.05, 0, 0.1), size=(0.1, 0.08, 0.12))  # touches the wall with its -X side
+    switch.location = (0, 0, 1.2)
+    switch["mount"] = "wall"
+    chair = box("FUR_Chair", (0, 0, 0.5))  # origin inside the box, on no face
+    chair.location = (2, 2, 0)
+    lamp = box("LT_Ceiling", (0, 0, -0.1), size=(0.3, 0.3, 0.2))  # origin on the top face: guessed ceiling
+    lamp.location = (2, -2, 2.7)
+    twin = box("FUR_Chair_02", None, data=chair.data)
+    twin.location = (3, 2, 0)
+    child = box("FUR_Cushion", (0, 0, 0), size=(0.1, 0.1, 0.1))
+    child.parent = twin
+    child.location = (0, 0, 0.5)
+    bpy.context.view_layer.update()
+
+    assert origin.check(wall, s) is not None
+    result = origin.check(switch, s)
+    assert result.mount == "wall" and not result.guessed and not result.ok
+    assert (result.target - Vector((0.1, 0, 0.1))).length < 1e-6, result.target  # center of the -X face
+    result = origin.check(chair, s)
+    assert result.mount == "floor" and result.guessed and not result.ok
+    result = origin.check(lamp, s)
+    assert result.mount == "ceiling" and result.guessed and result.ok
+
+    # Fixing keeps every mesh and child where it was; the shared mesh moves for both instances.
+    points = {o.name: world_points(o) for o in (switch, chair, twin, child)}
+    origin.fix(switch, origin.check(switch, s))
+    origin.fix(chair, origin.check(chair, s))
+    bpy.context.view_layer.update()
+    for obj in (switch, chair, twin, child):
+        assert all((a - b).length < 1e-5 for a, b in zip(world_points(obj), points[obj.name])), obj.name
+    assert (switch.matrix_world.translation - Vector((0.1, 0, 1.3))).length < 1e-5
+    assert (chair.matrix_world.translation - Vector((2, 2, 0.2))).length < 1e-5
+    assert (twin.matrix_world.translation - Vector((3, 2, 0.2))).length < 1e-5
+    assert all(origin.check(o, s).ok for o in (switch, chair, twin, lamp))
+
+    # Without walls nearby, any side face center passes.
+    s.wall_pattern = ""
+    assert origin.check(switch, s).ok
+
+
+def test_front():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+    from mathutils import Vector
+    from asset_linter import front, origin, rules, scanner
+
+    def box(name, center, size, data=None):
+        if data is None:
+            data = bpy.data.meshes.new(name)
+            sx, sy, sz = (v / 2 for v in size)
+            cx, cy, cz = center
+            verts = [(cx + x * sx, cy + y * sy, cz + z * sz) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+            data.from_pydata(verts, [], [(0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6),
+                                         (0, 2, 6, 4), (1, 3, 7, 5)])
+        obj = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(obj)
+        return obj
+
+    def world_points(obj):
+        return [obj.matrix_world @ v.co for v in obj.data.vertices]
+
+    def unchanged(objects, before):
+        bpy.context.view_layer.update()
+        for obj in objects:
+            assert all((a - b).length < 1e-5 for a, b in zip(world_points(obj), before[obj.name])), obj.name
+
+    wall = box("WAL_North", (0, 0, 1.5), (0.2, 6, 3))
+    switch = box("SW_Light", (0.05, 0, 0), (0.1, 0.08, 0.12))  # origin on its -X side, against the wall
+    switch.location = (0.1, 0, 1.2)
+    switch["mount"] = "wall"
+    chair = box("SM_Chair", (0, 0, 0.3), (0.4, 0.2, 0.6))
+    chair.location = (2, 2, 0)
+    chair.scale = (2, 1, 1)
+    twin = box("SM_Chair_02", None, None, data=chair.data)
+    twin.location = (3, 2, 0)
+    cushion = box("SM_Cushion", (0, 0, 0), (0.1, 0.1, 0.1))
+    cushion.parent = twin
+    cushion.location = (0.1, 0, 0.5)
+    bpy.context.view_layer.update()
+
+    scanner.scan(bpy.context, state)
+    rows = {i.obj.name: i for i in state.items if i.kind == 'FRONT'}
+    assert set(rows) == {"SW_Light", "SM_Chair", "SM_Chair_02", "SM_Cushion"}, rows  # walls have no front
+    assert rows["SM_Chair"].instances == 2
+    assert front.check(chair, s).state == front.UNSET
+    evaluation = rules.evaluate(rows["SM_Chair"], s)
+    assert evaluation.status == "WARNING" and not evaluation.suggestion  # a person has to pick
+    assert not rules.apply_fix(rows["SM_Chair"], s)
+
+    # Picking +X: the mesh turns so that side faces -Y, both instances and the child stay put on screen.
+    before = {o.name: world_points(o) for o in (chair, twin, cushion)}
+    marker = max(range(8), key=lambda i: chair.data.vertices[i].co.x)  # a vertex on the +X side
+    front.set_front(chair, "+X", s)
+    unchanged((chair, twin, cushion), before)
+    assert abs(chair.data.vertices[marker].co.y - (-0.2)) < 1e-6  # the +X side now lies at -Y
+    assert front.check(twin, s).state == front.OK and rules.evaluate(rows["SM_Chair_02"], s).status == "OK"
+    assert origin.check(chair, s).ok  # turned about the origin: still at the bottom center
+
+    # A new front axis makes every set front stale, and the fix turns it without asking.
+    s.front_axis = '+X'
+    assert front.check(chair, s).state == front.STALE
+    assert rules.evaluate(rows["SM_Chair"], s).suggestion == "Turn the front to +X"
+    assert rules.apply_fix(rows["SM_Chair"], s)
+    unchanged((chair, twin, cushion), before)
+    assert abs(chair.data.vertices[marker].co.x - 0.2) < 1e-6 and front.check(chair, s).state == front.OK
+    s.front_axis = '-Y'
+    front.set_front(chair, "+X", s)  # turn back to keep the scene as built
+
+    # A wall object faces away from its wall: suggested and fixable in bulk.
+    assert origin.check(switch, s).ok and front.wall_face(switch, s) == "+X"
+    assert rules.evaluate(rows["SW_Light"], s).suggestion == "Front +X, away from the wall"
+    before = {"SW_Light": world_points(switch)}
+    assert rules.apply_fix(rows["SW_Light"], s)
+    unchanged((switch,), before)
+    assert front.check(switch, s).state == front.OK and origin.check(switch, s).ok
+
+
+def place_item(state, name):
+    return next(i for i in state.items if i.kind == 'PLACE' and i.obj.name == name)
+
+
 asset_linter.register()
 failed = False
-for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate):
+for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
+             test_hierarchy, test_origin, test_front):
     try:
         test()
         print(f"PASS {test.__name__}")

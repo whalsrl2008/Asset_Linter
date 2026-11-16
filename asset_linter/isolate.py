@@ -45,13 +45,24 @@ def set_alpha(alpha):
         bsdf.inputs["Alpha"].default_value = alpha
 
 
+def related(obj, view_layer):
+    """The object plus what it stands for: an Empty's hierarchy, an Armature's children and skinned meshes."""
+    objects = {obj}
+    if obj.type in {'EMPTY', 'ARMATURE'}:
+        objects.update(obj.children_recursive)
+    if obj.type == 'ARMATURE':
+        objects.update(o for o in view_layer.objects
+                       if any(m.type == 'ARMATURE' and m.object == obj for m in o.modifiers))
+    return objects
+
+
 def focus_of(state, view_layer):
     """(names of objects shown as usual, material shown on them or None for all of their materials)."""
     if not 0 <= state.active_index < len(state.items):
         return set(), None
     item = state.items[state.active_index]
-    if item.kind == 'OBJECT':
-        return ({item.obj.name} if item.obj else set()), None
+    if item.kind in {'OBJECT', 'PLACE', 'FRONT'}:
+        return ({o.name for o in related(item.obj, view_layer)} if item.obj else set()), None
     material = item.mat
     if material is None:
         return set(), None

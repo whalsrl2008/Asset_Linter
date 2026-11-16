@@ -5,8 +5,8 @@ from typing import NamedTuple
 import bpy
 
 from . import conventions as cv
-from . import flatten
-from .properties import ROLE_LABELS, STAGE_ITEMS, STAGE_KINDS
+from . import flatten, front, hierarchy, origin
+from .properties import OBJECT_KINDS, ROLE_LABELS, STAGE_ITEMS, STAGE_KINDS
 
 # Trailing words in texture names that the usage suffix replaces (wood_diff_4k -> T_Wood_D).
 TEXTURE_WORDS = {
@@ -100,7 +100,7 @@ def texture_suffix(s, role):
 
 
 def rule_for(item, s):
-    if item.kind == 'OBJECT':
+    if item.kind in OBJECT_KINDS:
         return cv.Rule(object_prefix(s, item.obj), "", s.object_case, s.object_pattern)
     if item.kind == 'MATERIAL':
         return cv.Rule(s.prefix_material, "", s.material_case, s.material_pattern)
@@ -132,10 +132,91 @@ def suggest_for(item, target, rule, s):
     return cv.suggest(target.name, rule, fallback=fallback, is_taken=is_taken, **options)
 
 
+def space_name(item, s):
+    """Name of the space Empty the placement row belongs under, or "" when it stands on no plane."""
+    plane = bpy.data.objects.get(item.used_in) if item.used_in else None
+    return hierarchy.group_name(plane, s, _object_prefixes(s)) if plane is not None else ""
+
+
+def _evaluate_placement(item, s):
+    obj = item.target
+    if item.is_plane:
+        space = space_name(item, s)
+        if obj.parent is not None and obj.parent.name == space:
+            return Evaluation(cv.OK, [], "")
+        return Evaluation(cv.WARNING, [(cv.WARNING, f"Floor plane not grouped yet ({item.members} objects on it)")],
+                          space)
+    rule = origin.check(obj, s)
+    if rule is not None and not rule.ok:
+        issues = [(cv.WARNING, origin.message(rule))]
+        if not item.used_in:
+            issues.append((cv.WARNING, "Not placed on a floor plane until the origin is fixed"))
+        return Evaluation(cv.WARNING, issues, f"Move origin to the {rule.note}")
+    if rule is None and hierarchy.origin_outside(obj):
+        return Evaluation(cv.WARNING, [(cv.WARNING, "Origin lies outside the object's footprint: "
+                                                    "fix the origin, then scan again")], "")
+    if not item.used_in:
+        return Evaluation(cv.OK, [], "")
+    space = space_name(item, s)
+    if hierarchy.group_of(obj, space) is not None:
+        return Evaluation(cv.OK, [], "")
+    return Evaluation(cv.WARNING, [(cv.WARNING, f"Stands on {item.used_in}, not grouped under {space}")], space)
+
+
+def _evaluate_front(item, s):
+    obj = item.target
+    result = front.check(obj, s)
+    if result.state == front.OK:
+        return Evaluation(cv.OK, [], "")
+    if result.state == front.STALE:
+        return Evaluation(cv.WARNING, [(cv.WARNING, f"Front was set facing {result.stored}, "
+                                                    f"the convention is {s.front_axis}")],
+                          f"Turn the front to {s.front_axis}")
+    issues = [(cv.WARNING, "Front not set: click its front face in the preview")]
+    wall = front.wall_face(obj, s)
+    return Evaluation(cv.WARNING, issues, f"Front {wall}, away from the wall" if wall else "")
+
+
+def apply_fix(item, s):
+    """Apply the row's suggestion: rename, or group under the plane's space. True when something changed."""
+    evaluation = evaluate(item, s)
+    if not evaluation.suggestion:
+        return False
+    if item.kind == 'FRONT':
+        face = front.auto_face(item.target, s)
+        if face is None:
+            return False
+        front.set_front(item.target, face, s)
+        return True
+    if item.kind == 'PLACE':
+        obj = item.target
+        rule = None if item.is_plane else origin.check(obj, s)
+        if rule is not None and not rule.ok:
+            # Fix the origin first; the object is placed by the corrected origin right away.
+            origin.fix(obj, rule)
+            bpy.context.view_layer.update()
+            plane = hierarchy.plane_below(obj, hierarchy.planes(bpy.context.scene.objects, s))
+            item.used_in = plane.name if plane is not None else ""
+            if plane is not None:
+                hierarchy.group(obj, plane, space_name(item, s))
+            return True
+        plane = bpy.data.objects.get(item.used_in)
+        if plane is None:
+            return False
+        hierarchy.group(obj, plane, evaluation.suggestion)
+        return True
+    item.target.name = evaluation.suggestion
+    return True
+
+
 def evaluate(item, s, with_suggestion=True):
     target = item.target
     if target is None:
         return Evaluation(cv.ERROR, [(cv.ERROR, "Data-block was removed, scan again")], "")
+    if item.kind == 'PLACE':
+        return _evaluate_placement(item, s)
+    if item.kind == 'FRONT':
+        return _evaluate_front(item, s)
     if item.kind == 'FLATTEN':
         issues = [(issue.severity, issue.message) for issue in flatten.check(target)]
         return Evaluation(cv.status_of(issues), issues, "")
@@ -152,10 +233,19 @@ def evaluate(item, s, with_suggestion=True):
 def info_text(item):
     """Short description for the sheet's Info column."""
     target = item.target
+    if item.kind == 'PLACE':
+        if item.is_plane:
+            return f"Floor plane · {item.members} object(s) on it"
+        return f"On {item.used_in}" if item.used_in else "Not on a floor plane"
+    if item.kind == 'FRONT':
+        face = front.current_face(target, bpy.context.scene.asset_linter_conv)
+        text = f"Front {face}" if face else "Front not set"
+        return f"{text} · {item.instances} instances" if item.instances > 1 else text
     if item.kind == 'OBJECT':
         kind = "Skinned Mesh" if is_skinned(target) else target.type.title()
         ifc_class = target.get("ifc_class")
-        return f"{kind} · {ifc_class}" if ifc_class else kind
+        text = f"{kind} · {ifc_class}" if ifc_class else kind
+        return f"{text} · {item.instances} instances" if item.instances > 1 else text
     if item.kind == 'TEXTURE':
         return f"{ROLE_LABELS[item.role]} · {item.used_in}"
     return item.used_in

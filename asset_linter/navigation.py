@@ -66,7 +66,7 @@ def focus_item(context, item, state):
     target = item.target
     if target is None:
         return "Data-block no longer exists, scan again"
-    if item.kind == 'OBJECT':
+    if item.kind in {'OBJECT', 'PLACE', 'FRONT'}:
         return focus_object(context, target)
 
     material = item.mat

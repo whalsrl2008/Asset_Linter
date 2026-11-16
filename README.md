@@ -31,13 +31,35 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
 
 3D View 또는 Shader Editor 사이드바(N) → **Asset Linter** 탭
 
-1. **Scope**(Selected / Scene / File)를 고르고 **Scan** → 시트가 만들어집니다. 검사는 세 단계로 나뉘고, 시트는 한 번에 한 단계만 보여 줍니다. Scan을 누르면 오류가 남은 첫 단계가 열립니다.
+1. **Scope**(Selected / Scene / File)를 고르고 **Scan** → 시트가 만들어집니다. 검사는 다섯 단계로 나뉘고, 시트는 한 번에 한 단계만 보여 줍니다. Scan을 누르면 오류가 남은 첫 단계가 열립니다.
 
    | 단계 | 검사 | 시트에 보이는 항목 |
    |---|---|---|
-   | **1 Objects** | 오브젝트 이름 | 오브젝트 |
-   | **2 Materials** | 머티리얼·텍스처 이름 | 머티리얼, 텍스처 |
-   | **3 Export** | USDZ로 내보내기 전 **Flatten** 여부 | 머티리얼 |
+   | **1 Hierarchy** | 바닥 Plane 위 오브젝트를 공간(Empty)으로 묶기 | 바닥 Plane, 그 위에 설 수 있는 오브젝트 |
+   | **2 Front** | 모델마다 전면이 컨벤션의 전면 축을 향하는지 | 지오메트리가 있는 오브젝트 (바닥 Plane·벽 제외, 인스턴스는 한 줄) |
+   | **3 Objects** | 오브젝트 이름 | 오브젝트 |
+   | **4 Materials** | 머티리얼·텍스처 이름 | 머티리얼, 텍스처 |
+   | **5 Export** | USDZ로 내보내기 전 **Flatten** 여부 | 머티리얼 |
+
+   **Hierarchy 단계:**
+   - 컨벤션의 **Floor Planes** 패턴(기본 `SLB_*`, `*`·`?` 와일드카드, 쉼표로 여러 개)과 이름이 맞는 메시가 바닥 Plane입니다. 맞는 Plane이 없으면 이 단계는 비어 있습니다.
+   - 오브젝트는 **원점 바로 아래에 있는 가장 가까운 Plane**에 속합니다. 위에서 봤을 때 원점이 Plane 안에 있어야 하고, 위층 Plane이 있으면 그 아래 천장 물체는 아래층에 속합니다.
+   - **원점 규칙:** 바닥 물체는 바운딩박스 아랫면 중심, 벽 물체는 벽과 닿는 옆면 중심, 천장 물체는 윗면 중심에 원점이 있어야 합니다. 각 축 크기의 1% 이내면 통과입니다.
+     - 설치 위치는 커스텀 프로퍼티 `mount`(`floor` / `wall` / `ceiling`)로 정합니다. 없으면 원점이 놓인 면으로 추정하고, 어느 면에도 없으면 바닥 물체로 봅니다. Qt 상세 패널의 **Mount**에서 바꿀 수 있습니다.
+     - 벽 물체는 컨벤션의 **Walls** 패턴(기본 `WAL_*`) 메시 중 0.5 m 안에서 가장 가까운 벽에 닿는 옆면을 씁니다. 근처에 벽이 없으면 아무 옆면 중심이나 통과입니다. 벽 메시는 공간에 넣지 않습니다.
+     - **Fix**(또는 Group)는 원점을 그 면 중심으로 옮깁니다. 메시와 자식은 제자리에 있고, 같은 데이터를 쓰는 인스턴스도 함께 옮겨집니다. 이어서 고친 원점 기준으로 Plane을 다시 찾아 공간에 넣습니다.
+     - 자기 지오메트리가 없는 오브젝트(Empty 등)는 원점 규칙 대신, 원점이 자식들의 바닥 면적 밖에 있는지만 봅니다.
+   - **Group**은 Plane마다 `SPC_<Plane 본문>` Empty를 만들고(`ifc_class = IfcSpace`, 예: `SLB_Living` → `SPC_Living`), Plane과 그 위 오브젝트를 넣습니다. 위치는 그대로이고, 이미 부모가 있는 오브젝트는 최상위만 옮깁니다. Plane에 부모(예: 층)가 있으면 Empty가 그 자리를 이어받습니다.
+   - 모두 경고라서 다음 단계로 넘어가는 것을 막지 않습니다.
+
+   **Front 단계:**
+   - 컨벤션의 **Front Axis**(기본 `-Y`, Blender Front 뷰 쪽)가 모든 모델의 전면 방향입니다.
+   - Qt 시트에서 항목을 고르면 미리보기에 로컬 바운딩박스가 보입니다. 옆면에 커서를 올리면 그 면이 강조되고, 클릭하면 그 면이 전면이 됩니다. 클릭 뒤에는 전면이 정해지지 않은 다음 모델로 넘어갑니다. 드래그는 지금처럼 회전입니다. 상세 패널과 Blender 패널의 `+X / -X / +Y / -Y` 버튼으로도 정할 수 있습니다.
+   - 메시를 원점 기준으로 Z축 90° 단위로 돌리고 오브젝트는 반대로 돌려서, 화면에서는 아무것도 움직이지 않고 로컬 축만 맞춰집니다. 원점이 면 위에 있으니 원점 규칙도 그대로 지켜집니다. 같은 메시를 쓰는 인스턴스와 자식도 제자리에 있습니다.
+   - 정한 축은 메시 데이터의 커스텀 프로퍼티 `front_axis`에 남습니다. 인스턴스끼리 공유하고, 나중에 Front Axis를 바꾸면 경고가 뜨고 **Fix**로 새 축에 맞게 다시 돌립니다.
+   - 전면이 정해지지 않은 모델은 경고입니다. 일괄 적용은 사람이 고를 필요가 없는 경우만 고칩니다: 축이 바뀐 경우, 그리고 `mount = wall`인 물체의 벽 반대쪽 면(미리보기에 파란 점선 "Suggested"로 표시).
+
+   **인스턴스:** 같은 데이터를 공유하는 오브젝트(Alt+D 복제)는 Front·Objects 단계에서 한 줄로 묶여 `▸ 이름 ×3`으로 보입니다(Qt 시트). ▸를 누르면 펼쳐지고, 접힌 줄은 그룹 안 가장 나쁜 상태를 보여 줍니다. 메시·머티리얼은 데이터가 하나라서 한 번만 검사되고, 이름과 오브젝트 커스텀 프로퍼티는 오브젝트마다 다를 수 있어 따로 검사합니다. 메시 데이터의 커스텀 프로퍼티는 인스턴스끼리 항상 같습니다.
 
    단계 탭의 아이콘이 상태(오류 / 경고 / 통과)를 보여 주고, 현재 단계에 오류가 없으면 **Next:** 버튼으로 다음 단계로 넘어갑니다.
 2. 시트: `이름 | 첫 번째 문제 | 제안 이름`. 이름은 시트에서 바로 수정할 수 있고, 상태는 입력하는 즉시 다시 검사됩니다.
@@ -57,9 +79,27 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
 
 ## Qt 시트 창 (프로토타입)
 
-PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 있으면 Scan 옆에 **Qt** 버튼이 생깁니다. 누르면 Blender 위에 붙어 있는 별도 Qt 창이 열립니다. 이 창에서는 열 정렬(기본: 오류 먼저), 열 너비 조절, 문제 필터, 이름 검색, 여러 행 선택 후 일괄 적용, 이름 셀 더블클릭 편집을 할 수 있습니다. 행을 선택하면 메인 창에서 View Selected와 Shader Editor 표시가 일어납니다. 툴바의 **Isolate** 체크박스와 슬라이더는 패널의 Isolate와 같은 설정입니다.
+PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 있으면 Scan 옆에 **Qt** 버튼이 생깁니다. 누르면 Blender 위에 붙어 있는 별도 Qt 창이 열립니다. 이 창에서는 열 정렬(기본: 오류 먼저), 열 너비 조절, 문제 필터, 이름 검색, 여러 행 선택 후 일괄 적용, 이름 셀 더블클릭 편집을 할 수 있습니다. 행을 선택하면 메인 창에서 View Selected와 Shader Editor 표시가 일어납니다.
 
-패널과 같은 **1 Objects → 2 Materials → 3 Export** 단계 탭이 있고, 패널과 서로 동기화됩니다. 단계를 통과하면 **Next** 버튼이 나오고, 3단계에서는 아래 버튼이 **Export USDZ…**로 바뀝니다.
+창은 세 칸으로 나뉩니다. 칸 사이 경계를 끌어 너비를 바꿀 수 있습니다.
+
+| 칸 | 내용 |
+|---|---|
+| **왼쪽: 리스트** | Scope·Scan, 단계 탭, 이름 검색, Issues only, 리스트 아래 일괄 적용 / Export USDZ 버튼. **Detailed**(Type·Status·Issue·Suggestion·Info 열)와 **Simple**(상태 점 + 이름) 두 가지 보기 |
+| **가운데: 3D 미리보기** | 선택한 항목을 비추는 미리보기 (Front 단계에서는 옆면을 클릭해 전면 지정). 드래그로 회전, Shift+드래그·가운데 버튼으로 이동, 휠로 확대, 더블클릭 또는 **Frame**으로 다시 맞춤. Material Preview / Solid, Overlays, **Isolate**와 고스트 불투명도 슬라이더(패널의 Isolate와 같은 설정) |
+| **오른쪽: 상세** | 이름 입력, 제안 이름 Apply, 기대 형식, 문제 목록, 텍스처 Usage 변경, Export 단계 항목의 내보내기 판정과 **Show Node**, 기본 정보(오브젝트: 타입·부모·Collection·위치·회전·크기·메시·머티리얼 슬롯 / 머티리얼: 사용 오브젝트·텍스처·노드 수 / 텍스처: 해상도·색공간·파일·Packed), 커스텀 프로퍼티 보기·수정·추가·삭제 |
+
+메시가 없는 오브젝트(Empty, Armature, Light, Camera)는 오버레이로만 그려집니다. 그래서 이런 항목을 볼 때는 그리드 같은 나머지 오버레이는 끄고, 이 오브젝트들과 선택 외곽선만 켜서 그립니다. Empty는 자식 계층 전체를, Armature는 본과 그것이 변형하는 메시를 함께 비춥니다. Isolate도 같은 범위를 원래대로 보여 줍니다.
+
+다른 오브젝트에 가려질 때를 위한 장치가 두 가지 있습니다.
+- **Clip front** (기본 켜짐): 카메라와 선택한 항목 사이에 있는 것을 잘라 내고 그립니다. 항목 뒤와 옆의 오브젝트는 그대로 보입니다.
+- **앞에 그리기:** Empty·Armature·Light·Camera는 메시 안이나 뒤에 있어도 메시 위에 그립니다. 그리는 순간에만 In Front를 켰다가 끕니다.
+
+남은 경우는 Isolate로 주변을 반투명하게 만들어 해결합니다.
+
+미리보기는 Blender가 메인 창의 3D View 설정을 빌려 화면 밖에서 그린 이미지입니다. 그래서 메인 창에 3D View가 하나는 있어야 합니다. 셰이딩과 Overlays는 그리는 순간에만 바꾸고 바로 되돌리므로 메인 3D View의 설정은 바뀌지 않습니다.
+
+패널과 같은 **Hierarchy → Front → Objects → Materials → Export** 단계 탭이 있고, 패널과 서로 동기화됩니다. 단계를 통과하면 **Next** 버튼이 나오고, Export 단계에서는 아래 버튼이 **Export USDZ…**로 바뀝니다.
 
 창 크기와 글자는 Blender의 UI 배율(OS 디스플레이 배율 × Resolution Scale)을 따라갑니다. 예를 들어 4K 모니터에서 Windows 150%이면 1.5배로 그립니다. 배율은 창을 처음 열 때 정해지므로, Resolution Scale을 바꾸면 Blender를 다시 시작해야 Qt 창에 반영됩니다.
 
@@ -73,9 +113,9 @@ PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 �
 
 `examples/open_with_linter.py`로 열면 `.qtlibs`가 자동으로 경로에 추가됩니다. Blender 5.1 / macOS(Apple Silicon)에서 확인했고, blender-qt 0.4.2의 macOS 창 붙이기 버그와 Qt 6.12의 정렬·필터 프록시 크래시는 `asset_linter/qt_sheet.py`, `qt_sheet_ui.py`에서 우회합니다.
 
-## Flatten 검사와 USDZ 내보내기 (3단계)
+## Flatten 검사와 USDZ 내보내기 (5단계)
 
-Blender의 USD 내보내기는 Principled BSDF 입력마다 Image Texture만 따라갑니다. 그 사이의 다른 노드는 **경고 없이 건너뛰고 원본 이미지(또는 기본값)를 씁니다**. 그래서 Hue/Saturation/Value 같은 색 조정은 USDZ에서 사라집니다. 3단계는 이런 머티리얼을 내보내기 전에 찾아냅니다. 아래 규칙은 Blender 5.1의 내보내기 결과를 USD로 다시 읽어 확인한 것입니다.
+Blender의 USD 내보내기는 Principled BSDF 입력마다 Image Texture만 따라갑니다. 그 사이의 다른 노드는 **경고 없이 건너뛰고 원본 이미지(또는 기본값)를 씁니다**. 그래서 Hue/Saturation/Value 같은 색 조정은 USDZ에서 사라집니다. Export 단계는 이런 머티리얼을 내보내기 전에 찾아냅니다. 아래 규칙은 Blender 5.1의 내보내기 결과를 USD로 다시 읽어 확인한 것입니다.
 
 | 판정 | 노드 구성 |
 |---|---|
@@ -86,7 +126,7 @@ Blender의 USD 내보내기는 Principled BSDF 입력마다 Image Texture만 따
 | 경고: **부정확하게 나감** | Bump: 높이 텍스처가 노멀 맵 자리에 그대로 들어감 |
 | 경고 | Principled가 아닌 BSDF·Mix Shader(근사치로 변환), 내보내지 않는 입력(Subsurface 등), Displacement |
 
-3단계에는 오류가 없습니다. 위 경우 모두 내보낼 수는 있고, 결과가 Blender에서 보는 것과 다를 수 있을 뿐입니다. 시트 메시지로 구분합니다. "baked into a texture on export"는 구워져서 정확히 나오는 경우이고, "dropped on export (이유)"는 부정확하게 나오는 경우입니다.
+Export 단계에는 오류가 없습니다. 위 경우 모두 내보낼 수는 있고, 결과가 Blender에서 보는 것과 다를 수 있을 뿐입니다. 시트 메시지로 구분합니다. "baked into a texture on export"는 구워져서 정확히 나오는 경우이고, "dropped on export (이유)"는 부정확하게 나오는 경우입니다.
 
 ### 내보낼 때 굽기
 
@@ -99,7 +139,7 @@ Blender의 USD 내보내기는 Principled BSDF 입력마다 Image Texture만 따
 
 내보내지는 입력: Base Color, Roughness, Metallic, Normal, Alpha, IOR, Coat Weight, Coat Roughness, Specular IOR Level, Emission Color(Emission Strength가 0보다 클 때).
 
-항목을 고르면 Shader Editor에서 문제가 된 노드를 선택해 보여 줍니다. 3단계 아래 **Export USDZ**는 다시 스캔한 뒤 1·2단계(이름)에 오류가 남아 있으면 내보내지 않습니다. 파일 브라우저에서 **Export Anyway**를 켜면 그래도 내보냅니다. Scope가 Selected면 선택한 오브젝트만 내보냅니다.
+항목을 고르면 Shader Editor에서 문제가 된 노드를 선택해 보여 줍니다. Export 단계 아래 **Export USDZ**는 다시 스캔한 뒤 Objects·Materials 단계(이름)에 오류가 남아 있으면 내보내지 않습니다. 파일 브라우저에서 **Export Anyway**를 켜면 그래도 내보냅니다. Scope가 Selected면 선택한 오브젝트만 내보냅니다.
 
 ## 컨벤션 (Naming Convention 하위 패널)
 

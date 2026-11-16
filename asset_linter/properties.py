@@ -10,22 +10,28 @@ from bpy.props import (
 )
 from bpy.types import PropertyGroup
 
-from . import conventions, isolate, navigation
+from . import conventions, front, isolate, navigation
 
 KIND_ITEMS = [
     ('OBJECT', "Objects", "Object names", 'OBJECT_DATA', 1),
     ('MATERIAL', "Materials", "Material names", 'MATERIAL', 2),
     ('TEXTURE', "Textures", "Image texture names used in shaders", 'IMAGE_DATA', 3),
     ('FLATTEN', "Flatten", "Material shader setups that USD / USDZ export would lose", 'NODETREE', 4),
+    ('PLACE', "Placement", "Objects standing on floor planes, grouped per plane", 'OUTLINER', 5),
+    ('FRONT', "Front", "Which side of each model is its front", 'ORIENTATION_LOCAL', 6),
 ]
+# Kinds whose target is an object.
+OBJECT_KINDS = {'OBJECT', 'PLACE', 'FRONT'}
 
 # The checks run in this order: object names, then material and texture names, then export readiness.
 STAGE_ITEMS = [
-    ('OBJECTS', "Objects", "Step 1: object names", 'OBJECT_DATA', 0),
-    ('MATERIALS', "Materials", "Step 2: material and texture names", 'MATERIAL', 1),
-    ('EXPORT', "Export", "Step 3: shaders must be flat (image textures only) before USDZ export", 'EXPORT', 2),
+    ('HIERARCHY', "Hierarchy", "Step 1: group the objects standing on each floor plane", 'OUTLINER', 3),
+    ('FRONT', "Front", "Step 2: pick each model's front face in the preview", 'ORIENTATION_LOCAL', 4),
+    ('OBJECTS', "Objects", "Step 3: object names", 'OBJECT_DATA', 0),
+    ('MATERIALS', "Materials", "Step 4: material and texture names", 'MATERIAL', 1),
+    ('EXPORT', "Export", "Step 5: shaders must be flat (image textures only) before USDZ export", 'EXPORT', 2),
 ]
-STAGE_KINDS = {'OBJECTS': {'OBJECT'}, 'MATERIALS': {'MATERIAL', 'TEXTURE'}, 'EXPORT': {'FLATTEN'}}
+STAGE_KINDS = {'HIERARCHY': {'PLACE'}, 'FRONT': {'FRONT'}, 'OBJECTS': {'OBJECT'}, 'MATERIALS': {'MATERIAL', 'TEXTURE'}, 'EXPORT': {'FLATTEN'}}
 
 ROLE_ITEMS = [
     ('NONE', "Unknown", "Usage could not be detected, no suffix is required"),
@@ -77,6 +83,18 @@ class ASSETLINTER_Conventions(PropertyGroup):
     prefix_curve: StringProperty(name="Curve", default="")
     prefix_other: StringProperty(name="Other", default="")
     object_pattern: _pattern()
+    floor_pattern: StringProperty(
+        name="Floor Planes", default="SLB_*",
+        description="Names of the planes objects stand on, with * and ? wildcards; separate several with commas",
+    )
+    wall_pattern: StringProperty(
+        name="Walls", default="WAL_*",
+        description="Names of the wall meshes; a wall object's origin belongs on the side touching the nearest one",
+    )
+    front_axis: EnumProperty(
+        name="Front Axis", items=front.AXIS_ITEMS, default='-Y',
+        description="Local axis every model's front faces after the Front step",
+    )
 
     material_case: _case('PASCAL')
     prefix_material: StringProperty(name="Prefix", default="M_")
@@ -107,10 +125,16 @@ class ASSETLINTER_Item(PropertyGroup):
     role: EnumProperty(name="Usage", items=ROLE_ITEMS, default='NONE',
                        description="What the texture is used for; decides the required suffix")
     used_in: StringProperty()
+    # Objects: how many scanned objects share this object's data (Alt+D duplicates), and the shared data's key.
+    instances: IntProperty(default=1)
+    instance_key: StringProperty()
+    # Placement: the plane the object stands on ("" when none); plane rows count the objects on them.
+    is_plane: BoolProperty()
+    members: IntProperty()
 
     @property
     def target(self):
-        if self.kind == 'OBJECT':
+        if self.kind in OBJECT_KINDS:
             return self.obj
         if self.kind in {'MATERIAL', 'FLATTEN'}:
             return self.mat

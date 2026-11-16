@@ -131,6 +131,11 @@ def shutdown():
     from . import qt_sheet_ui
 
     qt_sheet_ui.remove_handlers()
+    if _window is not None:
+        try:
+            _window.preview.free()
+        except RuntimeError:
+            pass  # the Qt object was already destroyed
     blender_qt.shutdown()
     _window = None
     _initialized = False

@@ -2,7 +2,7 @@ import bpy
 from bpy.types import Panel, UIList
 
 from . import conventions as cv
-from . import navigation, qt_sheet, rules
+from . import front, navigation, qt_sheet, rules
 from .properties import ROLE_LABELS, STAGE_ITEMS
 
 # Regions wider than this (in pixels) get the extra Info column.
@@ -47,7 +47,7 @@ class ASSETLINTER_UL_sheet(UIList):
         else:
             issue.label(text="OK", icon='CHECKMARK')
         suggestion.active = False
-        suggestion.label(text=evaluation.suggestion)
+        suggestion.label(text=_suggestion_text(item, evaluation))
         if info is not None:
             info.active = False
             info.label(text=rules.info_text(item))
@@ -84,6 +84,19 @@ def _steps(layout, state, s):
         row.prop_enum(state, "stage", following[0], text=f"Next: {following[1]}", icon='FORWARD')
 
 
+def _suggestion_text(item, evaluation):
+    return f"Group under {evaluation.suggestion}" if item.kind == 'PLACE' else evaluation.suggestion
+
+
+def _front_buttons(layout, target, s):
+    current = front.current_face(target, s)
+    layout.label(text="Front side (local):")
+    row = layout.row(align=True)
+    for face in front.FACES:
+        row.operator("asset_linter.set_front", text=face, depress=face == current).face = face
+    layout.label(text="Or click its front face in the sheet window's preview", icon='INFO')
+
+
 def _details(layout, state, s):
     if not 0 <= state.active_index < len(state.items):
         return
@@ -98,9 +111,13 @@ def _details(layout, state, s):
     box.prop(target, "name", text="", icon=rules.kind_icon(item))
 
     col = box.column(align=True)
-    if item.kind == 'OBJECT':
+    if item.kind in {'PLACE', 'FRONT'}:
+        col.label(text=rules.info_text(item))
+    elif item.kind == 'OBJECT':
         kind = "Skinned Mesh" if rules.is_skinned(target) else target.type.title()
         col.label(text=f"Type: {kind}")
+        if item.instances > 1:
+            col.label(text=f"Instances: {item.instances} objects share {target.data.name}")
     elif item.kind in {'MATERIAL', 'FLATTEN'}:
         col.label(text=f"Used by: {item.used_in or '-'}")
     else:
@@ -109,6 +126,11 @@ def _details(layout, state, s):
 
     if item.kind == 'FLATTEN':
         col.label(text="Expected: image textures straight into the Principled BSDF", icon='INFO')
+    elif item.kind == 'PLACE':
+        col.label(text="Expected: grouped under its floor plane's space", icon='INFO')
+    elif item.kind == 'FRONT':
+        col.label(text=f"Expected: front faces {s.front_axis}", icon='INFO')
+        _front_buttons(box.column(), target, s)
     else:
         rule = rules.rule_for(item, s)
         expected = f"{rule.prefix}<{cv.CASE_LABELS[rule.case]}>{rule.suffix}"
@@ -120,12 +142,16 @@ def _details(layout, state, s):
             col.label(text=message, icon=rules.STATUS_ICONS[severity])
     elif item.kind == 'FLATTEN':
         box.label(text="Flat: exports as shown", icon='CHECKMARK')
+    elif item.kind == 'FRONT':
+        box.label(text=f"Front faces {s.front_axis}", icon='CHECKMARK')
+    elif item.kind == 'PLACE':
+        box.label(text="Grouped" if item.used_in or item.is_plane else "Not on a floor plane", icon='CHECKMARK')
     else:
         box.label(text="Follows the convention", icon='CHECKMARK')
 
     if evaluation.suggestion:
         row = box.row(align=True)
-        row.label(text=evaluation.suggestion, icon='SORT_ASC')
+        row.label(text=_suggestion_text(item, evaluation), icon='SORT_ASC')
         row.operator("asset_linter.apply_suggestion", text="Apply", icon='CHECKMARK').mode = 'ACTIVE'
 
 
@@ -195,8 +221,8 @@ class _MainPanel(_LinterPanel):
         if state.stage == 'EXPORT':
             layout.operator("asset_linter.export_usdz", icon='EXPORT')
         else:
-            layout.operator("asset_linter.apply_suggestion", text="Apply All Visible Suggestions",
-                            icon='FILE_REFRESH').mode = 'VISIBLE'
+            text = "Group All Visible" if state.stage == 'HIERARCHY' else "Apply All Visible Suggestions"
+        layout.operator("asset_linter.apply_suggestion", text=text, icon='FILE_REFRESH').mode = 'VISIBLE'
 
 
 class _ConventionPanel(_LinterPanel):
@@ -226,6 +252,13 @@ class _ConventionPanel(_LinterPanel):
                      "prefix_camera", "prefix_empty", "prefix_curve", "prefix_other"):
             col.prop(s, prop)
         col.prop(s, "object_pattern")
+
+        box = layout.box()
+        box.label(text="Hierarchy", icon='OUTLINER')
+        col = box.column()
+        col.prop(s, "floor_pattern")
+        col.prop(s, "wall_pattern")
+        col.prop(s, "front_axis")
 
         box = layout.box()
         box.label(text="Materials", icon='MATERIAL')

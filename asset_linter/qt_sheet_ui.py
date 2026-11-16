@@ -4,12 +4,14 @@ import bpy
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import navigation, operators, rules, scanner
+from . import front, isolate, navigation, operators, qt_details, qt_preview, rules, scanner
 from .properties import SCOPE_ITEMS, STAGE_ITEMS, STAGE_KINDS
 
 COLUMNS = ("Type", "Name", "Status", "Issue", "Suggestion", "Info")
 COL_NAME, COL_STATUS, COL_SUGGESTION = 1, 2, 4
-KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader"}
+KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader",
+               'PLACE': "Placement", 'FRONT': "Front"}
+STATUS_WORST = (cv.ERROR, cv.WARNING, cv.OK)
 STATUS_LABELS = {cv.OK: "OK", cv.WARNING: "Warning", cv.ERROR: "Error"}
 STATUS_RANK = {cv.ERROR: 0, cv.WARNING: 1, cv.OK: 2}
 STATUS_COLORS = {
@@ -28,7 +30,8 @@ QHeaderView::section { padding: 3px 8px; font-size: 8pt; font-weight: bold; }
 QTableView::item { padding: 0 6px; }
 QPushButton { padding: 4px 12px; }
 QPushButton#step { padding: 6px 16px; text-align: left; }
-QPushButton#step:checked { background-color: #346792; border-color: #4A8FC7; color: white; }
+QPushButton#step:checked, QPushButton#view:checked { background-color: #346792; border-color: #4A8FC7; color: white; }
+QPushButton#view { padding: 4px 8px; }
 QPushButton#next { font-weight: bold; }
 QLabel#statusLine { color: #9DA9B5; padding: 2px; }
 QLabel#stepHint { color: #9DA9B5; }
@@ -38,11 +41,12 @@ QToolTip { font-size: 8pt; padding: 3px 6px; }
 
 def _stylesheet():
     """QDarkStyleSheet when it is installed, plus the sheet's own sizing."""
+    own = _SHEET_QSS + qt_details.QSS
     try:
         import qdarkstyle
     except ImportError:
-        return _SHEET_QSS
-    return qdarkstyle.load_stylesheet(qt_api="pyside6") + _SHEET_QSS
+        return own
+    return qdarkstyle.load_stylesheet(qt_api="pyside6") + own
 
 
 def _status_icon(color):
@@ -75,7 +79,8 @@ def _override():
 class Row:
     """Snapshot of one sheet item; `index` points back into scene.asset_linter.items."""
 
-    __slots__ = ("index", "kind", "name", "status", "issues", "suggestion", "info")
+    __slots__ = ("index", "kind", "name", "status", "issues", "suggestion", "info",
+                 "instance_key", "instances", "lead", "member", "shown_status", "hidden_issues")
 
     def __init__(self, index, item, s):
         target = item.target
@@ -86,7 +91,16 @@ class Row:
         self.status = evaluation.status
         self.issues = [message for _, message in evaluation.issues]
         self.suggestion = evaluation.suggestion
+        if item.kind == 'PLACE' and self.suggestion:
+            self.suggestion = "→ " + self.suggestion
         self.info = rules.info_text(item) if target else ""
+        # Alt+D duplicates share data: the first one leads a collapsible group of them.
+        self.instance_key = item.instance_key if item.kind in {'OBJECT', 'FRONT'} and item.instances > 1 else ""
+        self.instances = 1
+        self.lead = False  # leads a group of instances
+        self.member = False  # shown under its group's lead
+        self.shown_status = self.status  # a collapsed lead shows the worst status of its group
+        self.hidden_issues = 0
 
 
 class SheetModel(QtCore.QAbstractTableModel):
@@ -100,8 +114,10 @@ class SheetModel(QtCore.QAbstractTableModel):
         self.kinds = STAGE_KINDS['OBJECTS']
         self.issues_only = False
         self.text = ""
+        self.compact = False  # Simple view: names only, with the status dot next to them
         self.sort_column = -1
         self.sort_order = QtCore.Qt.AscendingOrder
+        self.expanded = set()  # instance keys whose members are listed
 
     def rowCount(self, parent=QtCore.QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -123,21 +139,45 @@ class SheetModel(QtCore.QAbstractTableModel):
     def _text(self, row, column):
         if column == 3:
             extra = len(row.issues) - 1
-            return (row.issues[0] + (f" (+{extra})" if extra > 0 else "")) if row.issues else ""
-        return (KIND_LABELS[row.kind], row.name, STATUS_LABELS[row.status], None, row.suggestion, row.info)[column]
+            text = (row.issues[0] + (f" (+{extra})" if extra > 0 else "")) if row.issues else ""
+            if row.hidden_issues:
+                more = f"{row.hidden_issues} more instance(s) with issues"
+                text = f"{text} · {more}" if text else more
+            return text
+        if column == COL_NAME:
+            if row.lead:
+                arrow = "▾" if row.instance_key in self.expanded else "▸"
+                return f"{arrow} {row.name}   ×{row.instances}"
+            return f"      {row.name}" if row.member else row.name
+        return (KIND_LABELS[row.kind], None, STATUS_LABELS[row.shown_status], None, row.suggestion, row.info)[column]
+
+    def toggle(self, row):
+        """Expand or collapse the instances led by the row."""
+        if not row.lead:
+            return False
+        self.expanded ^= {row.instance_key}
+        self._publish()
+        return True
 
     def data(self, index, role=QtCore.Qt.DisplayRole):
         if not index.isValid():
             return None
         row = self.rows[index.row()]
         column = index.column()
-        if role in (QtCore.Qt.DisplayRole, QtCore.Qt.EditRole):
+        if role == QtCore.Qt.EditRole:
+            return row.name if column == COL_NAME else self._text(row, column)
+        if role == QtCore.Qt.DisplayRole:
             return self._text(row, column)
-        if role == QtCore.Qt.DecorationRole and column == COL_STATUS:
-            return STATUS_ICONS[row.status]
+        if role == QtCore.Qt.DecorationRole and column == (COL_NAME if self.compact else COL_STATUS):
+            return STATUS_ICONS[row.shown_status]
+        if role == QtCore.Qt.ToolTipRole and column == COL_NAME and row.lead:
+            return (f"{row.instances} objects share this object's data (Alt+D duplicates). Mesh and materials "
+                    "are checked once; names are checked per object. Click the arrow to list them.")
+        if role == QtCore.Qt.ToolTipRole and column == COL_NAME and self.compact:
+            return "\n".join([f"{KIND_LABELS[row.kind]} · {STATUS_LABELS[row.status]}", *row.issues])
         if role == QtCore.Qt.ForegroundRole:
             if column == COL_STATUS:
-                return STATUS_COLORS[row.status]
+                return STATUS_COLORS[row.shown_status]
             if column == COL_SUGGESTION:
                 return QtGui.QColor(150, 150, 150)
         if role == QtCore.Qt.ToolTipRole and column == 3 and row.issues:
@@ -171,6 +211,11 @@ class SheetModel(QtCore.QAbstractTableModel):
             self.text = text.lower()
         self._publish()
 
+    def set_compact(self, compact):
+        self.compact = compact
+        if self.rows:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, len(COLUMNS) - 1))
+
     def sort(self, column, order=QtCore.Qt.AscendingOrder):
         self.sort_column = column
         self.sort_order = order
@@ -186,12 +231,43 @@ class SheetModel(QtCore.QAbstractTableModel):
     def _sort_key(self, row):
         if self.sort_column == COL_STATUS:
             return STATUS_RANK[row.status]
+        if self.sort_column == COL_NAME:
+            return row.name.lower()
         return self._text(row, self.sort_column).lower()
+
+    def _group_instances(self, rows):
+        """Collapse each set of instances under its first row; expanded members follow their lead."""
+        groups = {}
+        for row in rows:
+            row.lead = row.member = False
+            row.shown_status, row.hidden_issues = row.status, 0
+            if row.instance_key:
+                groups.setdefault(row.instance_key, []).append(row)
+        result = []
+        for row in rows:
+            members = groups.get(row.instance_key) if row.instance_key else None
+            if not members or len(members) < 2:
+                result.append(row)
+                continue
+            if row is not members[0]:
+                continue  # listed under its lead
+            row.lead = True
+            row.instances = len(members)
+            result.append(row)
+            if row.instance_key in self.expanded:
+                for member in members[1:]:
+                    member.member = True
+                    result.append(member)
+            else:
+                row.shown_status = next(s for s in STATUS_WORST if s in {m.status for m in members})
+                row.hidden_issues = sum(1 for m in members[1:] if m.status != cv.OK)
+        return result
 
     def _publish(self):
         rows = [row for row in self.all_rows if self._accepts(row)]
         if self.sort_column >= 0:
             rows.sort(key=self._sort_key, reverse=self.sort_order == QtCore.Qt.DescendingOrder)
+        rows = self._group_instances(rows)
         same_shape = len(rows) == len(self.rows) and all(a.index == b.index for a, b in zip(rows, self.rows))
         if same_shape:
             # Keep rows in place (an open cell editor and the selection survive) and only repaint them.
@@ -211,46 +287,62 @@ class SheetModel(QtCore.QAbstractTableModel):
 
 
 class SheetWindow(QtWidgets.QWidget):
+    """List on the left, 3D preview in the middle, details of the active item on the right."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("AssetLinterSheet")
         self.setWindowTitle("Asset Linter")
-        self.resize(1100, 640)
+        self.resize(1480, 780)
 
         self.model = SheetModel(self)
+        splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        splitter.addWidget(self._build_list())
+        splitter.addWidget(self._build_preview())
+        self.details = qt_details.DetailsPanel(self._on_details_change, _override)
+        splitter.addWidget(self.details)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 0)
+        splitter.setSizes([520, 560, 400])
 
+        self.status = QtWidgets.QLabel()
+        self.status.setObjectName("statusLine")
+
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 8)
+        layout.setSpacing(6)
+        layout.addWidget(splitter, 1)
+        layout.addWidget(self.status)
+        self._shown_stage = None
+        self._shown_index = None
+
+        self.setStyleSheet(_stylesheet())
+        self.set_view_mode('DETAILED')
+
+        # blender-qt only flushes posted events and never runs processEvents(), so QTimers never fire.
+        # Deferred work goes through Blender timers instead.
+        self._refresh_pending = False
+        # Renames from the Outliner or scripts don't reliably fire Blender handlers, so compare names once a second.
+        bpy.app.timers.register(self._poll_names, first_interval=1.0, persistent=True)
+
+    # MARK: layout
+
+    def _build_list(self):
         self.scope = QtWidgets.QComboBox()
         for key, label, _ in SCOPE_ITEMS:
             self.scope.addItem(label, key)
         scan = QtWidgets.QPushButton("Scan")
         scan.clicked.connect(self.scan)
-
-        self.issues_only = QtWidgets.QCheckBox("Issues only")
-        self.issues_only.toggled.connect(lambda on: self.model.set_filter(issues_only=on))
-        self.search = QtWidgets.QLineEdit()
-        self.search.setPlaceholderText("Filter by name")
-        self.search.textChanged.connect(lambda text: self.model.set_filter(text=text))
         self.auto_focus = QtWidgets.QCheckBox("Focus on select")
         self.auto_focus.setChecked(True)
-        self.isolate = QtWidgets.QCheckBox("Isolate")
-        self.isolate.setToolTip("Show the selected item as usual and everything else as a translucent ghost")
-        self.isolate.toggled.connect(self.set_isolate)
-        self.ghost_alpha = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        self.ghost_alpha.setRange(0, 100)
-        self.ghost_alpha.setFixedWidth(90)
-        self.ghost_alpha.setToolTip("Ghost opacity")
-        self.ghost_alpha.valueChanged.connect(self.set_ghost_alpha)
-
-        toolbar = QtWidgets.QHBoxLayout()
-        for widget in (self.scope, scan):
-            toolbar.addWidget(widget)
-        toolbar.addSpacing(16)
-        for widget in (self.issues_only, self.search):
-            toolbar.addWidget(widget)
-        toolbar.addStretch(1)
-        toolbar.addWidget(self.auto_focus)
-        toolbar.addWidget(self.isolate)
-        toolbar.addWidget(self.ghost_alpha)
+        self.auto_focus.setToolTip("Select and frame the item in Blender's 3D View and Shader Editor")
+        top = QtWidgets.QHBoxLayout()
+        top.addWidget(self.scope)
+        top.addWidget(scan)
+        top.addStretch(1)
+        top.addWidget(self.auto_focus)
 
         # Steps, shared with the Blender panel through scene.asset_linter.stage.
         self.step_buttons = {}
@@ -259,31 +351,47 @@ class SheetWindow(QtWidgets.QWidget):
         steps = QtWidgets.QHBoxLayout()
         steps.setSpacing(4)
         for number, (key, label, description, *_) in enumerate(STAGE_ITEMS, 1):
-            button = QtWidgets.QPushButton(f"{number}  {label}")
+            # Five steps share the list width: the number goes in the tooltip.
+            button = QtWidgets.QPushButton(label)
             button.setObjectName("step")
             button.setCheckable(True)
             button.setToolTip(description)
             button.clicked.connect(lambda _checked=False, key=key: self.set_stage(key))
             self.step_group.addButton(button)
-            self.step_buttons[key] = (button, f"{number}  {label}")
-            steps.addWidget(button)
-        steps.addStretch(1)
+            self.step_buttons[key] = (button, label)
+            steps.addWidget(button, 1)
         self.step_hint = QtWidgets.QLabel()
         self.step_hint.setObjectName("stepHint")
-        steps.addWidget(self.step_hint)
         self.next_step = QtWidgets.QPushButton()
         self.next_step.setObjectName("next")
         self.next_step.clicked.connect(self.go_next_stage)
-        steps.addWidget(self.next_step)
+        hint = QtWidgets.QHBoxLayout()
+        hint.addWidget(self.step_hint, 1)
+        hint.addWidget(self.next_step)
 
-        # Bottom row: naming steps rename, the export step exports.
-        self.apply_selected_button = QtWidgets.QPushButton("Apply to Selected")
-        self.apply_selected_button.clicked.connect(self.apply_selected)
-        self.apply_visible_button = QtWidgets.QPushButton("Apply All Visible")
-        self.apply_visible_button.clicked.connect(self.apply_visible)
-        self.export_button = QtWidgets.QPushButton("Export USDZ…")
-        self.export_button.setToolTip("Scan again and export; refused while names have errors")
-        self.export_button.clicked.connect(self.export_usdz)
+        # Filters and the Detailed / Simple list switch.
+        self.issues_only = QtWidgets.QCheckBox("Issues only")
+        self.issues_only.toggled.connect(lambda on: self.model.set_filter(issues_only=on))
+        self.search = QtWidgets.QLineEdit()
+        self.search.setPlaceholderText("Filter by name")
+        self.search.textChanged.connect(lambda text: self.model.set_filter(text=text))
+        self.view_buttons = {}
+        view_group = QtWidgets.QButtonGroup(self)
+        filters = QtWidgets.QHBoxLayout()
+        filters.setSpacing(4)
+        filters.addWidget(self.search, 1)
+        filters.addWidget(self.issues_only)
+        filters.addSpacing(8)
+        for mode, label, tip in (('DETAILED', "Detailed", "Show type, status, issue, suggestion and info columns"),
+                                 ('SIMPLE', "Simple", "Show only names with their status")):
+            button = QtWidgets.QPushButton(label)
+            button.setObjectName("view")
+            button.setCheckable(True)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda _checked=False, mode=mode: self.set_view_mode(mode))
+            view_group.addButton(button)
+            self.view_buttons[mode] = button
+            filters.addWidget(button)
 
         self.table = QtWidgets.QTableView()
         self.table.setModel(self.model)
@@ -306,35 +414,98 @@ class SheetWindow(QtWidgets.QWidget):
         header = self.table.horizontalHeader()
         header.setStretchLastSection(True)
         header.setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
-        for column, width in enumerate((80, 220, 90, 260, 200)):
+        for column, width in enumerate((70, 200, 80, 240, 180)):
             self.table.setColumnWidth(column, width)
         self.table.selectionModel().currentRowChanged.connect(self._on_current_row)
+        self.table.clicked.connect(self._on_click)
 
-        self.status = QtWidgets.QLabel()
-        self.status.setObjectName("statusLine")
-
+        # Bottom row: naming steps rename, the export step exports.
+        self.apply_selected_button = QtWidgets.QPushButton("Apply to Selected")
+        self.apply_selected_button.clicked.connect(self.apply_selected)
+        self.apply_visible_button = QtWidgets.QPushButton("Apply All Visible")
+        self.apply_visible_button.clicked.connect(self.apply_visible)
+        self.export_button = QtWidgets.QPushButton("Export USDZ…")
+        self.export_button.setToolTip("Scan again and export; refused while names have errors")
+        self.export_button.clicked.connect(self.export_usdz)
         bottom = QtWidgets.QHBoxLayout()
-        bottom.addWidget(self.status, 1)
+        bottom.addStretch(1)
         for widget in (self.apply_selected_button, self.apply_visible_button, self.export_button):
             bottom.addWidget(widget)
 
-        toolbar.setSpacing(6)
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 8)
-        layout.setSpacing(8)
-        layout.addLayout(toolbar)
-        layout.addLayout(steps)
+        panel = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(6)
+        for part in (top, steps, hint, filters):
+            layout.addLayout(part)
         layout.addWidget(self.table, 1)
         layout.addLayout(bottom)
-        self._shown_stage = None
+        panel.setMinimumWidth(320)
+        return panel
 
-        self.setStyleSheet(_stylesheet())
+    def _build_preview(self):
+        self.preview = qt_preview.PreviewWidget()
+        self.shading = QtWidgets.QComboBox()
+        for key, label in qt_preview.SHADING_ITEMS:
+            self.shading.addItem(label, key)
+        self.shading.currentIndexChanged.connect(self._set_shading)
+        self.overlays = QtWidgets.QCheckBox("Overlays")
+        self.overlays.setToolTip("Grid, selection outline and other 3D View overlays")
+        self.overlays.toggled.connect(self._set_overlays)
+        self.clip_front = QtWidgets.QCheckBox("Clip front")
+        self.clip_front.setChecked(True)
+        self.clip_front.setToolTip("Cut away whatever stands between the camera and the selected item")
+        self.clip_front.toggled.connect(self._set_clip_front)
+        self.isolate = QtWidgets.QCheckBox("Isolate")
+        self.isolate.setToolTip("Show the selected item as usual and everything else as a translucent ghost")
+        self.isolate.toggled.connect(self.set_isolate)
+        self.ghost_alpha = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.ghost_alpha.setRange(0, 100)
+        self.ghost_alpha.setFixedWidth(90)
+        self.ghost_alpha.setToolTip("Ghost opacity")
+        self.ghost_alpha.valueChanged.connect(self.set_ghost_alpha)
+        frame = QtWidgets.QPushButton("Frame")
+        frame.setToolTip("Point the preview at the selected item again (or double-click the preview)")
+        frame.clicked.connect(self.preview.reframe)
 
-        # blender-qt only flushes posted events and never runs processEvents(), so QTimers never fire.
-        # Deferred work goes through Blender timers instead.
-        self._refresh_pending = False
-        # Renames from the Outliner or scripts don't reliably fire Blender handlers, so compare names once a second.
-        bpy.app.timers.register(self._poll_names, first_interval=1.0, persistent=True)
+        bar = QtWidgets.QHBoxLayout()
+        bar.setSpacing(6)
+        for widget in (self.shading, self.overlays, self.clip_front, self.isolate, self.ghost_alpha):
+            bar.addWidget(widget)
+        bar.addStretch(1)
+        bar.addWidget(frame)
+
+        panel = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(panel)
+        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setSpacing(6)
+        layout.addLayout(bar)
+        layout.addWidget(self.preview, 1)
+        return panel
+
+    def set_view_mode(self, mode):
+        """Detailed shows every column; Simple shows names with a status dot."""
+        self.model.set_compact(mode == 'SIMPLE')
+        for column in range(len(COLUMNS)):
+            self.table.setColumnHidden(column, mode == 'SIMPLE' and column != COL_NAME)
+        self.view_buttons[mode].setChecked(True)
+
+    def _set_shading(self, _index):
+        self.preview.shading = self.shading.currentData()
+        self.preview.request()
+
+    def _set_overlays(self, on):
+        self.preview.overlays = on
+        self.preview.request()
+
+    def _set_clip_front(self, on):
+        self.preview.clip_front = on
+        self.preview.request()
+
+    def _on_details_change(self, note):
+        _redraw_blender()
+        self.refresh(note)
+        self.preview.request()
 
     # MARK: data
 
@@ -387,6 +558,43 @@ class SheetWindow(QtWidgets.QWidget):
         if not self.model.all_rows:
             summary = "No items yet. Press Scan."
         self.status.setText(f"{summary}    {note}" if note else summary)
+        self._sync_active(state)
+
+    def _sync_active(self, state):
+        """Details and preview follow scene.asset_linter.active_index, also when the Blender panel changes it."""
+        index = state.active_index if 0 <= state.active_index < len(state.items) else -1
+        self.details.show_item(index)
+        if index != self._shown_index:
+            self._shown_index = index
+            names, _material = isolate.focus_of(state, bpy.context.view_layer) if index >= 0 else (set(), None)
+            self.preview.frame([obj for obj in bpy.context.view_layer.objects if obj.name in names])
+        else:
+            self.preview.request()
+        item = state.items[index] if index >= 0 else None
+        picking = item is not None and item.kind == 'FRONT' and state.stage == 'FRONT'
+        self.preview.set_pick(item.obj if picking else None, bpy.context.scene.asset_linter_conv, self._set_front)
+
+    def _set_front(self, name, face):
+        """A click on a side of the box in the preview: that side becomes the front."""
+        obj = bpy.data.objects.get(name)
+        if obj is None:
+            return
+        s = bpy.context.scene.asset_linter_conv
+        with bpy.context.temp_override(**_override()):
+            front.set_front(obj, face, s)
+            bpy.ops.ed.undo_push(message="Asset Linter: Set Front")
+        _redraw_blender()
+        self.refresh(f"Front of {obj.data.name}: {face} now faces {s.front_axis}")
+        self._select_next_unset()
+
+    def _select_next_unset(self):
+        """After a pick, move on to the next model whose front is still to be set."""
+        rows = self.model.rows
+        current = self.table.currentIndex().row()
+        order = list(range(current + 1, len(rows))) + list(range(0, max(current, 0)))
+        following = next((i for i in order if rows[i].shown_status != cv.OK and not rows[i].member), None)
+        if following is not None:
+            self.table.selectRow(following)
 
     def _update_steps(self, state):
         """Step buttons show each step's status; the current step decides the bottom buttons."""
@@ -397,8 +605,11 @@ class SheetWindow(QtWidgets.QWidget):
             errors, warnings = counts[key]
             status = cv.ERROR if errors else cv.WARNING if warnings else cv.OK
             button.setIcon(STATUS_ICONS[status] if scanned else QtGui.QIcon())
-            detail = f"{errors} errors" if errors else f"{warnings} warnings" if warnings else "clear"
-            button.setText(f"{label}   {detail}" if scanned else label)
+            # The count only, the words in the tooltip.
+            count = errors or warnings
+            button.setText(f"{label}  {count}" if scanned and count else label)
+            description = next(d for k, _l, d, *_ in STAGE_ITEMS if k == key)
+            button.setToolTip(f"{description}\n{errors} errors · {warnings} warnings" if scanned else description)
             button.setChecked(key == state.stage)
 
         keys = [key for key, *_ in STAGE_ITEMS]
@@ -421,6 +632,16 @@ class SheetWindow(QtWidgets.QWidget):
         self.apply_selected_button.setVisible(not export_step)
         self.apply_visible_button.setVisible(not export_step)
         self.export_button.setVisible(export_step)
+        grouping = state.stage == 'HIERARCHY'
+        self.apply_selected_button.setText("Group Selected" if grouping else "Apply to Selected")
+        self.apply_visible_button.setText("Group All Visible" if grouping else "Apply All Visible")
+        if state.stage == 'FRONT':
+            tip = ("Only fixes that need no pick: a front set for another axis, or a wall object's side "
+                   "away from the wall. Pick the others in the preview")
+        else:
+            tip = ""
+        self.apply_selected_button.setToolTip(tip)
+        self.apply_visible_button.setToolTip(tip)
         self._shown_stage = state.stage
 
     def set_stage(self, key):
@@ -466,9 +687,24 @@ class SheetWindow(QtWidgets.QWidget):
     def _row_at(self, index):
         return self.model.rows[index.row()]
 
+    def _on_click(self, index):
+        """A click on the arrow at the start of a lead's name lists or hides its instances."""
+        if index.column() != COL_NAME or not 0 <= index.row() < len(self.model.rows):
+            return
+        position = self.table.viewport().mapFromGlobal(QtGui.QCursor.pos())
+        if position.x() - self.table.visualRect(index).left() < 22:
+            self.model.toggle(self.model.rows[index.row()])
+
     def _on_current_row(self, current, previous):
-        if current.isValid() and self.auto_focus.isChecked():
-            self.focus(self._row_at(current))
+        if not current.isValid():
+            return
+        row = self._row_at(current)
+        if self.auto_focus.isChecked():
+            self.focus(row)
+        else:
+            # Still follow the row in the details and the preview, without touching Blender's views.
+            operators.set_active_index(bpy.context.scene.asset_linter, row.index)
+            self.refresh()
 
     def focus(self, row):
         state = bpy.context.scene.asset_linter
@@ -493,17 +729,16 @@ class SheetWindow(QtWidgets.QWidget):
     def _apply(self, rows):
         scene = bpy.context.scene
         state, s = scene.asset_linter, scene.asset_linter_conv
-        renamed = 0
+        grouping = state.stage == 'HIERARCHY'
         with bpy.context.temp_override(**_override()):
-            for row in rows:
-                item = state.items[row.index]
-                evaluation = rules.evaluate(item, s)
-                if evaluation.suggestion:
-                    item.target.name = evaluation.suggestion
-                    renamed += 1
-            if renamed:
-                bpy.ops.ed.undo_push(message="Asset Linter: Apply Suggestions")
-        self.refresh(f"Renamed {renamed} item(s)")
+            fixed = sum(rules.apply_fix(state.items[row.index], s) for row in rows)
+            if fixed:
+                if grouping:
+                    operators.rescan_keeping_stage(bpy.context, state)
+                bpy.ops.ed.undo_push(message="Asset Linter: " + ("Group" if grouping else "Apply Suggestions"))
+        _redraw_blender()
+        verb = "Grouped" if grouping else "Turned" if state.stage == 'FRONT' else "Renamed"
+        self.refresh(f"{verb} {fixed} item(s)")
 
 
 def _redraw_blender():
@@ -520,7 +755,12 @@ _HANDLER_LISTS = ("depsgraph_update_post", "load_post", "undo_post", "redo_post"
 
 def install_handlers(window):
     @bpy.app.handlers.persistent
-    def on_blender_change(*_args):
+    def on_blender_change(*args):
+        # The preview's own draw, not a change worth refreshing for.
+        if qt_preview.drawing:
+            return
+        if len(args) > 1 and isinstance(args[1], bpy.types.Depsgraph) and qt_preview.is_own_update(args[1]):
+            return
         try:
             window.schedule_refresh()
         except RuntimeError:

@@ -2,7 +2,7 @@
 
 import bpy
 
-from . import isolate
+from . import front, hierarchy, isolate
 
 IMAGE_NODE_TYPES = {'TEX_IMAGE', 'TEX_ENVIRONMENT'}
 IMAGE_TYPES = {'IMAGE', 'MULTILAYER', 'UV_TEST'}
@@ -148,14 +148,62 @@ def scan(context, state):
         return _scan(context, state)
 
 
+def _instance_key(obj):
+    return f"{type(obj.data).__name__}:{obj.data.name}" if obj.data is not None else ""
+
+
+def _add_placement(context, state, objects):
+    """Step 1 rows: every floor plane, then every object that could stand on one."""
+    s = context.scene.asset_linter_conv
+    if not hierarchy.patterns(s):
+        return
+    floor_planes = hierarchy.planes(objects, s)
+    if not floor_planes:
+        return  # nothing to group on; listing every object would only be noise
+    rows = []
+    for obj in objects:
+        if not hierarchy.is_candidate(obj, s):
+            continue
+        plane = None if hierarchy.origin_outside(obj) else hierarchy.plane_below(obj, floor_planes)
+        rows.append((obj, plane))
+    for plane in floor_planes:
+        item = state.items.add()
+        item.kind = 'PLACE'
+        item.obj = plane
+        item.is_plane = True
+        item.used_in = plane.name
+        item.members = sum(1 for _obj, on in rows if on == plane)
+    for obj, plane in rows:
+        item = state.items.add()
+        item.kind = 'PLACE'
+        item.obj = obj
+        item.used_in = plane.name if plane else ""
+
+
 def _scan(context, state):
     objects, materials, textures = collect(context, state.scope)
     state.items.clear()
+    _add_placement(context, state, objects)
+    shared = {}
+    for obj in objects:
+        key = _instance_key(obj)
+        if key:
+            shared[key] = shared.get(key, 0) + 1
+    s = context.scene.asset_linter_conv
+    for obj in objects:
+        if front.applies(obj, s):
+            item = state.items.add()
+            item.kind = 'FRONT'
+            item.obj = obj
+            item.instance_key = _instance_key(obj)
+            item.instances = shared.get(item.instance_key, 1)
     for obj in objects:
         item = state.items.add()
         item.kind = 'OBJECT'
         item.obj = obj
         item.used_in = obj.type.title()
+        item.instance_key = _instance_key(obj)
+        item.instances = shared.get(item.instance_key, 1)
     users = {material.name: ", ".join(o.name for o in objects
                                       if any(slot.material == material for slot in o.material_slots))
              for material in materials}

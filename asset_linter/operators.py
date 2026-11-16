@@ -7,7 +7,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import bake, inventory, isolate, navigation, rules, scanner
+from . import bake, front, inventory, isolate, navigation, rules, scanner
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
@@ -103,7 +103,7 @@ class ASSETLINTER_OT_focus(Operator):
 class ASSETLINTER_OT_apply_suggestion(Operator):
     bl_idname = "asset_linter.apply_suggestion"
     bl_label = "Apply Suggestion"
-    bl_description = "Rename to the suggested name"
+    bl_description = "Rename to the suggested name (Hierarchy step: group under the suggested space)"
     bl_options = {'REGISTER', 'UNDO'}
 
     mode: EnumProperty(items=[
@@ -127,15 +127,46 @@ class ASSETLINTER_OT_apply_suggestion(Operator):
         else:
             indices = rules.visible_indices(state, s)
 
-        renamed = 0
-        for index in indices:
-            item = state.items[index]
-            evaluation = rules.evaluate(item, s)
-            if evaluation.suggestion:
-                item.target.name = evaluation.suggestion
-                renamed += 1
-        self.report({'INFO'}, f"Renamed {renamed} item(s)")
+        fixed = sum(rules.apply_fix(state.items[index], s) for index in indices)
+        if state.stage == 'HIERARCHY':
+            rescan_keeping_stage(context, state)
+            self.report({'INFO'}, f"Grouped {fixed} item(s)")
+        elif state.stage == 'FRONT':
+            self.report({'INFO'}, f"Turned {fixed} model(s)")
+        else:
+            self.report({'INFO'}, f"Renamed {fixed} item(s)")
         return {'FINISHED'}
+
+
+class ASSETLINTER_OT_set_front(Operator):
+    bl_idname = "asset_linter.set_front"
+    bl_label = "Set Front"
+    bl_description = ("Make this local side the model's front: the mesh turns toward the convention's front axis "
+                      "and the object turns back, so nothing moves on screen (instances follow)")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    face: EnumProperty(items=[(key, key, f"The local {key} side is the front") for key in front.FACES])
+
+    @classmethod
+    def poll(cls, context):
+        state = context.scene.asset_linter
+        return 0 <= state.active_index < len(state.items) and state.items[state.active_index].kind == 'FRONT'
+
+    def execute(self, context):
+        state, s = _state(context)
+        obj = state.items[state.active_index].target
+        if obj is None:
+            return {'CANCELLED'}
+        front.set_front(obj, self.face, s)
+        self.report({'INFO'}, f"Front of {obj.name}: {self.face} now faces {s.front_axis}")
+        return {'FINISHED'}
+
+
+def rescan_keeping_stage(context, state):
+    """Scan again (new space empties become rows of their own) without leaving the current step."""
+    stage = state.stage
+    scanner.scan(context, state)
+    state.stage = stage
 
 
 def _settings_dict(s):
@@ -332,6 +363,7 @@ classes = (
     ASSETLINTER_OT_step,
     ASSETLINTER_OT_focus,
     ASSETLINTER_OT_apply_suggestion,
+    ASSETLINTER_OT_set_front,
     ASSETLINTER_OT_preset_save,
     ASSETLINTER_OT_preset_load,
     ASSETLINTER_OT_export_csv,
