@@ -603,6 +603,33 @@ def test_isolate():
     assert {obj.name: slots(obj) for obj in bpy.data.objects} == original
     assert not bpy.context.scene.asset_linter.isolate
 
+    # Removing a temporary slot is forbidden in edit mode; it must not stop
+    # the remaining objects from getting their materials back.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    empty = cube("A_NoMaterial", [])
+    other_mat = material("M_Original")
+    other = cube("Z_WithMaterial", [other_mat])
+    ghost_mat = isolate._ghost_material(0.2)
+    isolate._ghost(empty, ghost_mat, None)
+    isolate._ghost(other, ghost_mat, None)
+    bpy.context.view_layer.objects.active = empty
+    empty.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    isolate.restore()
+    assert slots(other) == [('DATA', "M_Original")]
+    assert slots(empty) == [('DATA', None)]
+    assert ghost not in bpy.data.materials
+    assert empty[isolate._KEY]["added"] == 1
+
+    # Reapplying isolate before leaving edit mode must retain the cleanup marker.
+    ghost_mat = isolate._ghost_material(0.2)
+    isolate._ghost(empty, ghost_mat, None)
+    isolate.restore()
+    bpy.ops.object.mode_set(mode='OBJECT')
+    isolate.restore()
+    assert len(empty.material_slots) == 0
+    assert not isolate.is_active()
+
 
 
 def test_hierarchy():

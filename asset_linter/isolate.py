@@ -79,7 +79,7 @@ def _ghostable(obj):
 
 
 def _ghost(obj, ghost, keep):
-    record = {"added": 0}
+    record = {"added": obj.get(_KEY, {}).get("added", 0)}
     if len(obj.material_slots) == 0:
         obj.data.materials.append(None)
         record["added"] = 1
@@ -139,6 +139,11 @@ def restore():
             slot.material = entry.get("material")
             slot.link = entry.get("link", 'DATA')
         if record.get("added") and len(slots) == 1 and slots[0].material is None:
+            # Blender cannot remove material slots while any object is in edit mode.
+            # Restore all materials now and retry the empty slot on the next restore.
+            if bpy.context.mode.startswith('EDIT_'):
+                obj[_KEY] = {"added": 1}
+                continue
             _remove_slot(obj)
         del obj[_KEY]
     ghost = bpy.data.materials.get(GHOST_NAME)
