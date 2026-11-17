@@ -14,7 +14,7 @@
 패키지 다시 만들기 (`asset_linter/wheels`의 wheel을 플랫폼별로 나눠 담음):
 
 ```bash
-/Applications/Blender.app/Contents/MacOS/Blender --command extension build --split-platforms --source-dir asset_linter --output-dir dist
+mkdir -p dist && /Applications/Blender.app/Contents/MacOS/Blender --command extension build --split-platforms --source-dir asset_linter --output-dir dist
 ```
 
 `dist/`는 git에 올리지 않습니다 (`.gitignore`). 배포할 때 위 명령으로 다시 만드세요.

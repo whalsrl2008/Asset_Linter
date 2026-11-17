@@ -90,14 +90,24 @@ def _match_blender_scale():
 
     blender-qt sets QT_SCALE_FACTOR=1 and QT_FONT_DPI=96 with setdefault, which ignores Windows
     display scaling: at 150% the sheet drew text at 2/3 of Blender's size. Retina is handled by Qt
-    itself (device pixel ratio 2, matching Blender's pixel_size), so system.ui_scale alone is the
-    factor on every platform. Only takes effect before the QApplication exists.
+    itself (device pixel ratio 2). On Windows system.ui_scale (Resolution Scale x display scaling)
+    is the factor. On macOS it also includes Retina (2.0 at 100%), which doubled the sheet on top of
+    Qt's own device pixel ratio, and the OS has no display scaling of its own, so only Resolution
+    Scale applies; QT_FONT_DPI=96 enlarged everything by another 4/3 there, where the logical DPI
+    is 72. Only takes effect before the QApplication exists.
     """
     from PySide6 import QtWidgets
 
-    if "QT_SCALE_FACTOR" in os.environ or QtWidgets.QApplication.instance() is not None:
+    if QtWidgets.QApplication.instance() is not None:
         return
-    scale = bpy.context.preferences.system.ui_scale or 1.0
+    if sys.platform == "darwin":
+        os.environ.setdefault("QT_FONT_DPI", "72")
+    if "QT_SCALE_FACTOR" in os.environ:
+        return
+    if sys.platform == "darwin":
+        scale = bpy.context.preferences.view.ui_scale or 1.0
+    else:
+        scale = bpy.context.preferences.system.ui_scale or 1.0
     os.environ["QT_SCALE_FACTOR"] = f"{scale:.3g}"
 
 
