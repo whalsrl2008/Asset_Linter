@@ -25,6 +25,8 @@ KIND_ITEMS = [
 ]
 # Kinds whose target is an object.
 OBJECT_KINDS = {'OBJECT', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'}
+# Object kinds whose rows of instances sharing one data-block fold into one (placement differs per object).
+INSTANCE_KINDS = OBJECT_KINDS - {'PLACE'}
 
 # The checks run in this order: object names, then material and texture names, then export readiness.
 STAGE_ITEMS = [

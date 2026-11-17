@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import asset_linter  # noqa: E402
 from asset_linter import conventions as cv  # noqa: E402
-from asset_linter import rules  # noqa: E402
+from asset_linter import naming, rules, steps  # noqa: E402
 
 
 def test_conventions():
@@ -24,10 +24,10 @@ def test_conventions():
     assert cv.suggest("Chair", rule, is_taken=lambda n: n == "SM_Chair") == "SM_Chair_01"
 
     tex = cv.Rule("T_", "_N", 'PASCAL', suffix_label="Normal")
-    assert cv.suggest("wood_floor_nor_gl_4k.png", tex, drop_words=rules.TEXTURE_WORDS) == "T_WoodFloor_N"
+    assert cv.suggest("wood_floor_nor_gl_4k.png", tex, drop_words=naming.TEXTURE_WORDS) == "T_WoodFloor_N"
     assert cv.suggest("Wood", cv.Rule("t_", "", 'SNAKE')) == "t_wood"
     orm = cv.Rule("T_", "_ORM", 'PASCAL')
-    assert cv.suggest("ORM_metal", orm, drop_words=rules.TEXTURE_WORDS) == "T_Metal_ORM"
+    assert cv.suggest("ORM_metal", orm, drop_words=naming.TEXTURE_WORDS) == "T_Metal_ORM"
 
 
 def _image(name):
@@ -1191,7 +1191,7 @@ def test_categories():
     assert origin.walls(s) == [wall] or wall in origin.walls(s)
     assert bpy.ops.asset_linter.scan() == {'FINISHED'}
     plane_row = next(i for i in state.items if i.kind == 'PLACE' and i.is_plane)
-    assert rules.space_name(plane_row, s) == "SPC_Living01", rules.space_name(plane_row, s)
+    assert steps.space_name(plane_row, s) == "SPC_Living01", steps.space_name(plane_row, s)
 
 
 def test_materials():
@@ -1275,8 +1275,8 @@ def test_materials():
     assert "Unknown color 'Xyz'" in ev(unknown_color.name).issues[0][1]
     assert "Variant number should have 2 digits" in ev(short_number.name).issues[0][1]
     assert ev(wrong_case.name).issues[0][1] == "'met' should be Met"
-    assert "Met  ·  Metal" in rules.issue_help(ev(wrong_case.name).issues[0][1], s)
-    assert "Slv  ·  Silver" in rules.issue_help("Unknown color 'Xyz'", s)
+    assert "Met  ·  Metal" in naming.issue_help(ev(wrong_case.name).issues[0][1], s)
+    assert "Slv  ·  Silver" in naming.issue_help("Unknown color 'Xyz'", s)
     assert ev(wrong_case.name).suggestion == "M_Met_Painted_Yel_02_Prm", ev(wrong_case.name).suggestion  # 01 taken
     assert ev(old_etc.name).issues[0][1] == "Unknown Type 'Etc' (ETC is an object category, for unique materials)"
     assert ev(legacy.name).suggestion == "M_Wod_Raw_Brn_01_Prm", ev(legacy.name).suggestion
@@ -1294,10 +1294,10 @@ def test_materials():
 
     # Words the project adds: a Type, a surface word and a color, kept in the convention.
     from asset_linter import matconv
-    assert matconv.add_type(s, "brk", "Brick", rules.CATEGORIES).startswith("A Type code")
-    assert matconv.add_type(s, "Met", "Metal", rules.CATEGORIES) == "Met is a Type already"
-    assert "object category FUR" in matconv.add_type(s, "Fur", "Fur", rules.CATEGORIES)
-    assert matconv.add_type(s, "Brk", "Brick", rules.CATEGORIES) == ""
+    assert matconv.add_type(s, "brk", "Brick", naming.CATEGORIES).startswith("A Type code")
+    assert matconv.add_type(s, "Met", "Metal", naming.CATEGORIES) == "Met is a Type already"
+    assert "object category FUR" in matconv.add_type(s, "Fur", "Fur", naming.CATEGORIES)
+    assert matconv.add_type(s, "Brk", "Brick", naming.CATEGORIES) == ""
     assert matconv.add_material_name(s, "sand blasted").startswith("A material name")
     assert matconv.add_material_name(s, "Sandblasted") == ""
     assert matconv.add_color(s, "Tel", "Teal", "#zz").startswith("The color")

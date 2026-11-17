@@ -4,8 +4,8 @@ import bpy
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import front, guid, i18n, isolate, navigation, operators, origin, qt_details, qt_preview, rules, scanner
-from .properties import SCOPE_ITEMS, STAGE_ITEMS, STAGE_KINDS
+from . import front, guid, i18n, isolate, naming, navigation, operators, origin, qt_details, qt_preview, rules, scanner, steps
+from .properties import INSTANCE_KINDS, SCOPE_ITEMS, STAGE_ITEMS, STAGE_KINDS
 
 COLUMNS = ("Type", "Name", "Status", "Issue", "Suggestion", "Info")
 COL_NAME, COL_STATUS, COL_SUGGESTION = 1, 2, 4
@@ -107,9 +107,9 @@ class Row:
         if item.kind == 'PLACE' and self.suggestion and not item.is_wall:
             self.suggestion = "→ " + self.suggestion
         self.info = rules.info_text(item) if target else ""
-        self.has_help = any(rules.issue_help(message, s) for message in self.issues)
+        self.has_help = any(naming.issue_help(message, s) for message in self.issues)
         # Alt+D duplicates share data: the first one leads a collapsible group of them.
-        self.instance_key = item.instance_key if item.kind in {'OBJECT', 'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'} and item.instances > 1 else ""
+        self.instance_key = item.instance_key if item.kind in INSTANCE_KINDS and item.instances > 1 else ""
         self.instances = 1
         self.lead = False  # leads a group of instances
         self.member = False  # shown under its group's lead
@@ -208,7 +208,7 @@ class SheetModel(QtCore.QAbstractTableModel):
                 return QtGui.QColor(150, 150, 150)
         if role == QtCore.Qt.ToolTipRole and column == 3 and row.issues:
             s = bpy.context.scene.asset_linter_conv
-            helps = [i18n.tr_any(h) for h in dict.fromkeys(rules.issue_help(m, s) for m in row.issues) if h]
+            helps = [i18n.tr_any(h) for h in dict.fromkeys(naming.issue_help(m, s) for m in row.issues) if h]
             return "\n\n".join(["\n".join(i18n.tr_any(m) for m in row.issues), *helps])
         if role == QtCore.Qt.BackgroundRole and row.shown_fixed:
             return FIXED_BACKGROUND
@@ -743,25 +743,14 @@ class SheetWindow(QtWidgets.QWidget):
         self.apply_selected_button.setVisible(not export_step)
         self.apply_visible_button.setVisible(not export_step)
         self.export_button.setVisible(export_step)
-        self.keep_button.setVisible(scanned and state.stage == 'ORIGIN')
-        self.keep_button.setToolTip(
-            i18n.tr("Accept the selected origins where they are now; nothing moves (Back to Auto undoes it)"))
+        stage = steps.stage(state.stage)
+        self.keep_button.setVisible(scanned and bool(stage.keep_tip))
+        self.keep_button.setToolTip(i18n.tr(stage.keep_tip))
         grouping = state.stage == 'HIERARCHY'
         self.apply_selected_button.setText(i18n.tr("Group Selected" if grouping else "Apply to Selected"))
         self.apply_visible_button.setText(i18n.tr("Group All Visible" if grouping else "Apply All Visible"))
-        if state.stage == 'SCALE':
-            tip = ("Apply each object's scale to its data and flip faces facing the wrong way; nothing moves on "
-                   "screen. Instances at different scales and armatures are left to you")
-        elif state.stage == 'ORIGIN':
-            tip = ("Move each origin where its mount puts it. Origins set by hand are left alone; "
-                   "click a point in the preview to set one")
-        elif state.stage == 'FRONT':
-            tip = ("Only fixes that need no pick: a front set for another axis, or a wall object's side "
-                   "away from the wall. Pick the others in the preview")
-        else:
-            tip = ""
-        self.apply_selected_button.setToolTip(tip)
-        self.apply_visible_button.setToolTip(tip)
+        self.apply_selected_button.setToolTip(stage.apply_tip)
+        self.apply_visible_button.setToolTip(stage.apply_tip)
         self._shown_stage = state.stage
 
     def _assign_guids(self, state, counts):
@@ -879,14 +868,14 @@ class SheetWindow(QtWidgets.QWidget):
             self._apply(rows)
 
     def keep_selected(self):
-        """Origin and Front steps: the selected rows were already right, accept them without changes."""
+        """The selected rows were already right (Origin step): accept them without changes."""
         scene = bpy.context.scene
         state, s = scene.asset_linter, scene.asset_linter_conv
         rows = [self._row_at(i) for i in self.table.selectionModel().selectedRows()]
         with bpy.context.temp_override(**_override()):
             kept = sum(rules.keep_as_is(state.items[row.index], s) for row in rows if row.index < len(state.items))
             if kept:
-                if state.stage == 'ORIGIN':
+                if steps.rescans(state.stage):
                     operators.rescan_keeping_stage(bpy.context, state)
                 bpy.ops.ed.undo_push(message="Asset Linter: Keep As Is")
         _redraw_blender()
@@ -899,13 +888,11 @@ class SheetWindow(QtWidgets.QWidget):
         with bpy.context.temp_override(**_override()):
             fixed = sum(rules.apply_fix(state.items[row.index], s) for row in rows)
             if fixed:
-                if state.stage in {'HIERARCHY', 'ORIGIN', 'SCALE'}:
+                if steps.rescans(state.stage):
                     operators.rescan_keeping_stage(bpy.context, state)
                 bpy.ops.ed.undo_push(message="Asset Linter: " + ("Group" if grouping else "Apply Suggestions"))
         _redraw_blender()
-        verb = {'HIERARCHY': "Grouped", 'FRONT': "Turned", 'ORIGIN': "Moved the origin of",
-                'SCALE': "Fixed the geometry of"}.get(state.stage, "Renamed")
-        self.refresh(f"{verb} {fixed} item(s)")
+        self.refresh(f"{steps.stage(state.stage).verb} {fixed} item(s)")
 
 
 def _redraw_blender():

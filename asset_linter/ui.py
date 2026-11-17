@@ -1,8 +1,7 @@
 import bpy
 from bpy.types import Panel, UIList
 
-from . import conventions as cv
-from . import front, i18n, navigation, origin, qt_sheet, rules
+from . import front, i18n, naming, navigation, origin, qt_sheet, rules
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 # Regions wider than this (in pixels) get the extra Info column.
@@ -48,7 +47,7 @@ class ASSETLINTER_UL_sheet(UIList):
         else:
             issue.label(text="OK", icon='CHECKMARK')
         suggestion.active = False
-        suggestion.label(text=_suggestion_text(item, evaluation))
+        suggestion.label(text=rules.suggestion_text(item, evaluation.suggestion))
         if info is not None:
             info.active = False
             info.label(text=rules.info_text(item))
@@ -85,19 +84,31 @@ def _steps(layout, state, s):
         row.prop_enum(state, "stage", following[0], text=f"Next: {following[1]}", icon='FORWARD')
 
 
-def _suggestion_text(item, evaluation):
-    if item.kind == 'PLACE' and not item.is_wall:
-        return f"Group under {evaluation.suggestion}"
-    return evaluation.suggestion
-
-
-def _front_buttons(layout, target, s):
+def _front_rows(layout, item, target, s):
     current = front.current_face(target, s)
     layout.label(text="Front side (local):")
     row = layout.row(align=True)
     for face in front.FACES:
         row.operator("asset_linter.set_front", text=face, depress=face == current).face = face
     layout.label(text="Or click its front face in the sheet window's preview", icon='INFO')
+
+
+def _scale_rows(layout, item, target, s):
+    row = layout.row(align=True)
+    row.operator("asset_linter.scale_split", icon='DUPLICATE')
+    row.operator("asset_linter.scale_reset", icon='LOOP_BACK')
+
+
+def _origin_rows(layout, item, target, s):
+    if origin.is_manual(target):
+        layout.operator("asset_linter.origin_auto", icon='LOOP_BACK')
+    elif rules.can_keep(item, s):
+        layout.operator("asset_linter.keep_as_is", icon='CHECKMARK')
+    layout.label(text="Or click a point on its box in the sheet window's preview", icon='INFO')
+
+
+# The steps' own buttons, below the "Expected" line.
+_STEP_ROWS = {'FRONT': _front_rows, 'SCALE': _scale_rows, 'ORIGIN': _origin_rows}
 
 
 def _details(layout, state, s):
@@ -114,69 +125,33 @@ def _details(layout, state, s):
     box.prop(target, "name", text="", icon=rules.kind_icon(item))
 
     col = box.column(align=True)
-    if item.kind in {'PLACE', 'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'}:
-        col.label(text=rules.info_text(item))
-    elif item.kind == 'OBJECT':
-        kind = "Skinned Mesh" if rules.is_skinned(target) else target.type.title()
+    if item.kind == 'OBJECT':
+        kind = "Skinned Mesh" if naming.is_skinned(target) else target.type.title()
         col.label(text=f"Type: {kind}")
         if item.instances > 1:
             col.label(text=f"Instances: {item.instances} objects share {target.data.name}")
     elif item.kind in {'MATERIAL', 'FLATTEN'}:
         col.label(text=f"Used by: {item.used_in or '-'}")
-    else:
+    elif item.kind == 'TEXTURE':
         col.prop(item, "role")
         col.label(text=f"Used in: {item.used_in}")
-
-    if item.kind == 'FLATTEN':
-        col.label(text="Expected: image textures straight into the Principled BSDF", icon='INFO')
-    elif item.kind == 'PLACE':
-        col.label(text="Expected: grouped under its floor plane's space", icon='INFO')
-    elif item.kind == 'FRONT':
-        col.label(text=f"Expected: front faces {s.front_axis}", icon='INFO')
-        _front_buttons(box.column(), target, s)
-    elif item.kind == 'NORMALS':
-        col.label(text="Expected: faces point the way the mesh is seen from", icon='INFO')
-    elif item.kind == 'SCALE':
-        col.label(text="Expected: scale 1, 1, 1", icon='INFO')
-        row = box.row(align=True)
-        row.operator("asset_linter.scale_split", icon='DUPLICATE')
-        row.operator("asset_linter.scale_reset", icon='LOOP_BACK')
-    elif item.kind == 'ORIGIN':
-        col.label(text="Expected: by its mount (custom property 'mount')", icon='INFO')
-        sub = box.column(align=True)
-        if origin.is_manual(target):
-            sub.operator("asset_linter.origin_auto", icon='LOOP_BACK')
-        elif rules.can_keep(item, s):
-            sub.operator("asset_linter.keep_as_is", icon='CHECKMARK')
-        sub.label(text="Or click a point on its box in the sheet window's preview", icon='INFO')
     else:
-        expected = rules.expected(item, s)
-        col.label(text=f"Expected: {expected}", icon='INFO')
+        col.label(text=rules.info_text(item))
+    col.label(text=f"Expected: {rules.expected(item, s)}", icon='INFO')
+    rows = _STEP_ROWS.get(item.kind)
+    if rows is not None:
+        rows(box.column(align=True), item, target, s)
 
     if evaluation.issues:
         col = box.column(align=True)
         for severity, message in evaluation.issues:
             col.label(text=message, icon=rules.STATUS_ICONS[severity])
-    elif item.kind == 'FLATTEN':
-        box.label(text="Flat: exports as shown", icon='CHECKMARK')
-    elif item.kind == 'FRONT':
-        box.label(text=f"Front faces {s.front_axis}", icon='CHECKMARK')
-    elif item.kind == 'SCALE':
-        box.label(text="Scale 1, 1, 1", icon='CHECKMARK')
-    elif item.kind == 'NORMALS':
-        box.label(text="Every face facing the right way", icon='CHECKMARK')
-    elif item.kind == 'ORIGIN':
-        box.label(text="Set by hand" if origin.is_manual(target) else "Where its mount puts it", icon='CHECKMARK')
-    elif item.kind == 'PLACE':
-        text = ("Wall: ifc_class set" if item.is_wall else
-                "Grouped" if item.used_in or item.is_plane else "Not on a floor plane")
-        box.label(text=text, icon='CHECKMARK')
     else:
-        box.label(text="Follows the convention", icon='CHECKMARK')
+        box.label(text=rules.ok_text(item, s), icon='CHECKMARK')
 
     if evaluation.suggestion:
         row = box.row(align=True)
-        row.label(text=_suggestion_text(item, evaluation), icon='SORT_ASC')
+        row.label(text=rules.suggestion_text(item, evaluation.suggestion), icon='SORT_ASC')
         row.operator("asset_linter.apply_suggestion", text="Apply", icon='CHECKMARK').mode = 'ACTIVE'
 
 

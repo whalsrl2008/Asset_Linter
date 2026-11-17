@@ -8,7 +8,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import bake, front, guid, i18n, inventory, isolate, navigation, origin, rules, scale, scanner
+from . import bake, front, guid, i18n, inventory, isolate, navigation, origin, rules, scale, scanner, steps
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
@@ -136,19 +136,9 @@ class ASSETLINTER_OT_apply_suggestion(Operator):
             indices = rules.visible_indices(state, s)
 
         fixed = sum(rules.apply_fix(state.items[index], s) for index in indices)
-        if state.stage == 'HIERARCHY':
+        if steps.rescans(state.stage):
             rescan_keeping_stage(context, state)
-            _report(self, {'INFO'}, f"Grouped {fixed} item(s)")
-        elif state.stage == 'ORIGIN':
-            rescan_keeping_stage(context, state)  # the floor planes below the moved origins change
-            _report(self, {'INFO'}, f"Moved {fixed} origin(s)")
-        elif state.stage == 'SCALE':
-            rescan_keeping_stage(context, state)
-            _report(self, {'INFO'}, f"Fixed the geometry of {fixed} object(s)")
-        elif state.stage == 'FRONT':
-            _report(self, {'INFO'}, f"Turned {fixed} model(s)")
-        else:
-            _report(self, {'INFO'}, f"Renamed {fixed} item(s)")
+        _report(self, {'INFO'}, f"{steps.stage(state.stage).verb} {fixed} item(s)")
         guid.auto_assign(state, rules.stage_counts(state, s))
         return {'FINISHED'}
 
@@ -214,7 +204,7 @@ class ASSETLINTER_OT_keep_as_is(Operator):
         item = state.items[state.active_index]
         if not rules.keep_as_is(item, s):
             return {'CANCELLED'}
-        if item.kind == 'ORIGIN':
+        if steps.of(item.kind).rescan_after_fix:
             rescan_keeping_stage(context, state)
         guid.auto_assign(state, rules.stage_counts(state, s))
         _report(self, {'INFO'}, "Kept as is")

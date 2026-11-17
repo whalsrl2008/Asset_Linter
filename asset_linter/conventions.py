@@ -6,6 +6,7 @@ A name is checked as  <prefix><body><suffix>,  e.g.  T_WoodFloor_N.
 
 import re
 from dataclasses import dataclass
+from typing import NamedTuple
 
 OK = 'OK'
 WARNING = 'WARNING'
@@ -105,6 +106,12 @@ def check(name, rule, general, strip_extension=False):
             issues.append((ERROR, "Custom pattern is not a valid regex"))
 
     return issues
+
+
+class Evaluation(NamedTuple):
+    status: str
+    issues: list  # [(severity, message)]
+    suggestion: str  # what the row's fix does, "" when there is nothing to apply
 
 
 def status_of(issues):

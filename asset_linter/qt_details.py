@@ -4,7 +4,7 @@ import bpy
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import flatten, front, i18n, matconv, navigation, normals, operators, origin, rules, scale, scanner
+from . import flatten, front, i18n, matconv, naming, navigation, normals, operators, origin, rules, scale, scanner, steps
 from .properties import OBJECT_KINDS, ROLE_ITEMS
 
 KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader (export check)",
@@ -194,51 +194,30 @@ class DetailsPanel(QtWidgets.QScrollArea):
         self._name_edit.editingFinished.connect(self._commit_name)
         form.addRow("Name", self._name_edit)
 
-        placement = item.kind == 'PLACE'
+        step = steps.of(item.kind)
         if evaluation.suggestion:
             row = QtWidgets.QHBoxLayout()
             suggestion = self._value(evaluation.suggestion)
             suggestion.setObjectName("suggestion")
-            fixes = item.kind in {'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'}
-            apply = QtWidgets.QPushButton("Fix" if fixes else ("Set" if item.is_wall else "Group")
-                                          if placement else "Apply")
-            if item.kind == 'FRONT':
-                apply.setToolTip("Turn the mesh so that side faces the front axis; nothing moves on screen")
-                apply.clicked.connect(self._fix_front)
-            elif item.kind == 'ORIGIN':
-                apply.setToolTip("Move the origin without moving the mesh (instances follow)")
-                apply.clicked.connect(self._fix_origin)
-            elif item.kind == 'SCALE':
-                apply.setToolTip("Scale the data and set the object back to 1, 1, 1; nothing moves on screen "
-                                 "(instances follow)")
-                apply.clicked.connect(self._fix_scale)
-            elif item.kind == 'NORMALS':
-                apply.setToolTip("Flip the faces facing the wrong way (instances share the mesh)")
-                apply.clicked.connect(self._fix_scale)  # the same apply-and-rescan
-            elif placement:
-                apply.setToolTip("Set ifc_class = IfcWall" if item.is_wall else
-                                 "Put the floor plane and this object under the space empty (created when missing)")
-                apply.clicked.connect(self._group)
+            if step is not None:
+                button_text, row_label = step.fix_label(item)
+                apply = QtWidgets.QPushButton(button_text)
+                apply.setToolTip(step.fix_tooltip(item))
+                apply.clicked.connect(self._fix)
             else:
+                row_label = "Suggestion"
+                apply = QtWidgets.QPushButton("Apply")
                 apply.setToolTip("Rename to the suggested name")
                 apply.clicked.connect(lambda: self._rename(evaluation.suggestion))
             row.addWidget(suggestion, 1)
             row.addWidget(apply)
-            form.addRow("Fix" if fixes else ("Set" if item.is_wall else "Group under") if placement
-                        else "Suggestion", row)
-        if placement and not item.is_wall:
-            form.addRow("Floor plane", self._value(item.used_in or "None below the origin"))
+            form.addRow(row_label, row)
 
-        if item.kind == 'ORIGIN':
-            self._origin_rows(form, target, s)
-        if item.kind == 'FRONT':
-            self._front_rows(form, target, s)
-        if item.kind == 'SCALE':
-            form.addRow("Scale", self._value(scale.text(scale.scale_of(target))))
-            self._scale_buttons(form, target)
-        if item.kind == 'NORMALS':
-            self._normals_row(form, target)
-        if item.kind not in {'FLATTEN', 'PLACE', 'FRONT', 'ORIGIN', 'SCALE', 'NORMALS'}:
+        rows = {'PLACE': self._placement_rows, 'ORIGIN': self._origin_rows, 'FRONT': self._front_rows,
+                'SCALE': self._scale_rows, 'NORMALS': self._normals_rows}.get(item.kind)
+        if rows is not None:
+            rows(form, item, target, s)
+        elif step is None:
             form.addRow("Expected", self._value(rules.expected(item, s)))
         if item.kind == 'TEXTURE':
             usage = QtWidgets.QComboBox()
@@ -257,7 +236,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
             for severity, message in issues:
                 label = self._value(message)
                 label.setObjectName("issue" + STATUS_LABELS[severity])
-                tip = rules.issue_help(message, s)
+                tip = naming.issue_help(message, s)
                 if not tip:
                     box.addWidget(label)
                     continue
@@ -271,15 +250,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
                 box.addLayout(row)
             form.addRow("Issues", box)
         else:
-            form.addRow("Issues", self._value(f"Front faces {s.front_axis}" if item.kind == 'FRONT'
-                                              else "Set by hand" if item.kind == 'ORIGIN' and origin.is_manual(target)
-                                              else "Where its mount puts it" if item.kind == 'ORIGIN'
-                                              else "Scale 1, 1, 1" if item.kind == 'SCALE'
-                                              else "Every face facing the right way" if item.kind == 'NORMALS'
-                                              else "Wall, not grouped into a space" if item.is_wall
-                                              else "Grouped" if placement and item.used_in
-                                              else "Not on a floor plane" if placement
-                                              else "Follows the convention"))
+            form.addRow("Issues", self._value(rules.ok_text(item, s)))
 
     # MARK: material name builder
 
@@ -288,13 +259,13 @@ class DetailsPanel(QtWidgets.QScrollArea):
         form = self._section("Name Builder")
         core = cv.NUMBERED_RE.sub("", material.name)
         type_codes = matconv.types(s)
-        parsed = matconv.parse(core, matconv.MATERIAL_PREFIX, rules.CATEGORIES, type_codes)
+        parsed = matconv.parse(core, matconv.MATERIAL_PREFIX, naming.CATEGORIES, type_codes)
         if parsed is None:
-            suggested = rules.suggest_material(
+            suggested = naming.suggest_material(
                 material, s, lambda n: bpy.data.materials.get(n) not in (None, material))
-            parsed = (matconv.parse(suggested, matconv.MATERIAL_PREFIX, rules.CATEGORIES, type_codes)
+            parsed = (matconv.parse(suggested, matconv.MATERIAL_PREFIX, naming.CATEGORIES, type_codes)
                       if suggested else None)
-        users = [o for o in rules.material_users(material) if o.type == 'MESH']
+        users = [o for o in naming.material_users(material) if o.type == 'MESH']
 
         kind = QtWidgets.QComboBox()
         kind.addItem("Shared", 'SHARED')
@@ -319,18 +290,18 @@ class DetailsPanel(QtWidgets.QScrollArea):
         for code, (label, rgb) in matconv.colors(s).items():
             color_combo.addItem(_swatch(rgb), f"{code}  ·  {label}", code)
         category_combo = QtWidgets.QComboBox()
-        for code, label in rules.CATEGORIES.items():
+        for code, label in naming.CATEGORIES.items():
             category_combo.addItem(f"{code}  ·  {label}", code)
         asset_combo = QtWidgets.QComboBox()
         asset_combo.setEditable(True)
-        assets = sorted({rules._object_asset(s, o) for o in users} - {""})
+        assets = sorted({naming.object_asset(s, o) for o in users} - {""})
         asset_combo.addItems(assets)
         asset_combo.setToolTip("The object's name without prefix, category and number (SM_FUR_Chair01 -> Chair)")
         part_edit = QtWidgets.QLineEdit("All")
         part_edit.setToolTip("Where on the asset the material goes, in PascalCase; All for the whole asset")
         number = QtWidgets.QSpinBox()
         number.setRange(1, 10 ** s.number_digits - 1)
-        prop = "Tex" if rules.has_image_textures(material) else "Prm"
+        prop = "Tex" if naming.has_image_textures(material) else "Prm"
 
         for combo in (kind, type_combo, name_combo, color_combo, category_combo, asset_combo):
             # Lists must not widen the panel past its column.
@@ -390,7 +361,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
             if nn.isdigit():
                 number.setValue(max(1, min(int(nn), number.maximum())))
         elif users:
-            select(category_combo, rules.category_of(s, users[0]))
+            select(category_combo, naming.category_of(s, users[0]))
         # After adding a word the panel is rebuilt: keep what was picked, with the new word selected.
         restore, self._builder_restore = getattr(self, "_builder_restore", None), None
         if restore:
@@ -476,7 +447,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
 
     def _add_type(self):
         values = self._ask("Add a material Type", [("Code", "Brk (three letters)"), ("Description", "Brick")])
-        self._add_word(lambda s, code, label: matconv.add_type(s, code, label, rules.CATEGORIES), values,
+        self._add_word(lambda s, code, label: matconv.add_type(s, code, label, naming.CATEGORIES), values,
                        "Type added", "type")
 
     def _add_material_name(self):
@@ -533,7 +504,17 @@ class DetailsPanel(QtWidgets.QScrollArea):
             bpy.ops.ed.undo_push(message="Asset Linter: Mount")
         self.on_change(f"Mount: {mount or 'auto'}")
 
-    def _origin_rows(self, form, obj, s):
+    # MARK: step rows (geometry and placement)
+
+    def _placement_rows(self, form, item, obj, s):
+        if not item.is_wall:
+            form.addRow("Floor plane", self._value(item.used_in or "None below the origin"))
+
+    def _scale_rows(self, form, item, obj, s):
+        form.addRow("Scale", self._value(scale.text(scale.scale_of(obj))))
+        self._scale_buttons(form, obj)
+
+    def _origin_rows(self, form, item, obj, s):
         self._mount_row(form, obj, s)
         rule = origin.check(obj, s)
         if rule is None:
@@ -550,10 +531,10 @@ class DetailsPanel(QtWidgets.QScrollArea):
             form.addRow("Origin", row)
         else:
             form.addRow("Origin", self._value(where))
-        if not rule.ok:
+        if rules.can_keep(item, s):
             self._keep_row(form, "Already right: keep the origin where it is and stop checking it "
                                  "(nothing moves; Back to Auto undoes it)")
-        hint =self._value("Click a point on the box in the preview to set the origin by hand")
+        hint = self._value("Click a point on the box in the preview to set the origin by hand")
         hint.setObjectName("hint")
         form.addRow(hint)
 
@@ -566,7 +547,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
             bpy.ops.ed.undo_push(message="Asset Linter: Origin Auto")
         self.on_change(f"Origin of {obj.data.name}: checked by its mount again")
 
-    def _normals_row(self, form, obj):
+    def _normals_rows(self, form, item, obj, s):
         """Which way the faces should point: guessed, or set in the custom property "normals"."""
         result = normals.check(obj)
         if result is None:
@@ -624,29 +605,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
                 bpy.ops.ed.undo_push(message="Asset Linter: " + note)
         self.on_change(note)
 
-    def _fix_scale(self):
-        scene = bpy.context.scene
-        state = scene.asset_linter
-        if not 0 <= self.index < len(state.items):
-            return
-        with bpy.context.temp_override(**self.override()):
-            if rules.apply_fix(state.items[self.index], scene.asset_linter_conv):
-                operators.rescan_keeping_stage(bpy.context, state)
-                bpy.ops.ed.undo_push(message="Asset Linter: Apply Scale")
-        self.on_change("Scale applied")
-
-    def _fix_origin(self):
-        scene = bpy.context.scene
-        state = scene.asset_linter
-        if not 0 <= self.index < len(state.items):
-            return
-        with bpy.context.temp_override(**self.override()):
-            if rules.apply_fix(state.items[self.index], scene.asset_linter_conv):
-                operators.rescan_keeping_stage(bpy.context, state)
-                bpy.ops.ed.undo_push(message="Asset Linter: Fix Origin")
-        self.on_change("Origin moved")
-
-    def _front_rows(self, form, obj, s):
+    def _front_rows(self, form, item, obj, s):
         current = front.current_face(obj, s)
         form.addRow("Front axis", self._value(f"{s.front_axis} (set in the conventions)"))
         buttons = QtWidgets.QHBoxLayout()
@@ -669,18 +628,32 @@ class DetailsPanel(QtWidgets.QScrollArea):
         row.addStretch(1)
         form.addRow("Or", row)
 
+    def _fix(self):
+        """The Fix button of a step row: apply its suggestion, then rescan when the step says so."""
+        step = self._step_action(rules.apply_fix, lambda step: step.fix_undo)
+        if step is not None:
+            self.on_change(step.fix_note)
+
     def _keep(self):
+        if self._step_action(rules.keep_as_is, lambda _step: "Keep As Is") is not None:
+            self.on_change("Kept as is")
+
+    def _step_action(self, action, undo):
+        """Run action(item, s) on the shown step row. Returns its step, or None when no step row is shown."""
         scene = bpy.context.scene
         state = scene.asset_linter
         if not 0 <= self.index < len(state.items):
-            return
+            return None
         item = state.items[self.index]
+        step = steps.of(item.kind)
+        if step is None:
+            return None
         with bpy.context.temp_override(**self.override()):
-            if rules.keep_as_is(item, scene.asset_linter_conv):
-                if item.kind == 'ORIGIN':
-                    operators.rescan_keeping_stage(bpy.context, state)
-                bpy.ops.ed.undo_push(message="Asset Linter: Keep As Is")
-        self.on_change("Kept as is")
+            if action(item, scene.asset_linter_conv):
+                if step.rescan_after_fix:
+                    operators.rescan_keeping_stage(bpy.context, state)  # item is stale from here on
+                bpy.ops.ed.undo_push(message="Asset Linter: " + undo(step))
+        return step
 
     def _set_front(self, face):
         obj = self._target()
@@ -691,27 +664,6 @@ class DetailsPanel(QtWidgets.QScrollArea):
             front.set_front(obj, face, s)
             bpy.ops.ed.undo_push(message="Asset Linter: Set Front")
         self.on_change(f"Front of {obj.data.name}: {face} now faces {s.front_axis}")
-
-    def _fix_front(self):
-        scene = bpy.context.scene
-        state = scene.asset_linter
-        if not 0 <= self.index < len(state.items):
-            return
-        with bpy.context.temp_override(**self.override()):
-            if rules.apply_fix(state.items[self.index], scene.asset_linter_conv):
-                bpy.ops.ed.undo_push(message="Asset Linter: Set Front")
-        self.on_change("Front turned")
-
-    def _group(self):
-        scene = bpy.context.scene
-        state = scene.asset_linter
-        if not 0 <= self.index < len(state.items):
-            return
-        with bpy.context.temp_override(**self.override()):
-            if rules.apply_fix(state.items[self.index], scene.asset_linter_conv):
-                operators.rescan_keeping_stage(bpy.context, state)
-                bpy.ops.ed.undo_push(message="Asset Linter: Group")
-        self.on_change("Grouped")
 
     def _set_role(self, role):
         items = bpy.context.scene.asset_linter.items
@@ -772,7 +724,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
             self._material_info(form, item, target)
 
     def _object_info(self, form, obj):
-        kind = "Skinned Mesh" if rules.is_skinned(obj) else obj.type.title()
+        kind = "Skinned Mesh" if naming.is_skinned(obj) else obj.type.title()
         form.addRow("Type", self._value(kind))
         form.addRow("Parent", self._value(obj.parent.name if obj.parent else ""))
         form.addRow("Collections", self._value(", ".join(c.name for c in obj.users_collection)))

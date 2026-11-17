@@ -180,7 +180,7 @@ KO = {
     "Displacement is not exported": "Displacement는 내보내지지 않음",
     "Should be <Name><number>[_<Part>], e.g. Unit1203": "<Name><번호>[_<Part>] 형식이어야 함 (예: Unit1203)",
     # Suggestions and notes
-    "Apply scale": "스케일 적용", "Scale applied": "스케일 적용됨", "Origin moved": "원점 이동됨",
+    "Apply scale": "스케일 적용", "Scale applied": "스케일 적용됨", "Origin moved": "원점 이동됨", "Faces flipped": "면 뒤집음",
     "Front turned": "정면 회전됨", "Usage changed": "용도 변경됨",
     "Choose where to save in the Blender window": "Blender 창에서 저장 위치를 고르세요",
     "Split by scale and applied": "스케일별로 분리 후 적용됨", "Scale reset to 1, 1, 1": "스케일을 1, 1, 1로 되돌림",
