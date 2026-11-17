@@ -72,6 +72,19 @@ def _view3d():
     return (area.spaces.active, region) if region is not None else None
 
 
+def _draw_shading(requested):
+    """(shading type, solid color type or None) the off-screen draw uses for the requested shading.
+
+    On the Metal backend (macOS) Blender 5.1's GPUOffScreen.draw_view3d draws EEVEE's Material Preview
+    as the world background only, without any object, while the 3D View itself draws it fine; 5.2
+    draws it. Solid with texture colors draws there and still shows the image textures and material
+    colors.
+    """
+    if requested == 'MATERIAL' and bpy.app.version < (5, 2, 0) and gpu.platform.backend_type_get() == 'METAL':
+        return 'SOLID', 'TEXTURE'
+    return requested, None
+
+
 def _perspective(aspect, near, far):
     f = 1 / math.tan(FOV / 2)
     return Matrix((
@@ -239,7 +252,8 @@ class PreviewWidget(QtWidgets.QWidget):
         else:
             overlay_settings = {"show_overlays": False}
         saved = {key: getattr(space.overlay, key) for key in overlay_settings}
-        shading = space.shading.type
+        shading, color_type = space.shading.type, space.shading.color_type
+        draw_shading, draw_color_type = _draw_shading(self.shading)
         # Empties, bones, lights and cameras inside or behind meshes are drawn on top of them.
         in_front = [obj for obj in (bpy.data.objects.get(name) for name in self._framed)
                     if obj is not None and obj.type not in GEOMETRY_TYPES and not obj.show_in_front]
@@ -251,8 +265,10 @@ class PreviewWidget(QtWidgets.QWidget):
                 obj.show_in_front = True
             if in_front:
                 bpy.context.evaluated_depsgraph_get()  # the draw reads the evaluated objects
-            if shading != self.shading:
-                space.shading.type = self.shading
+            if shading != draw_shading:
+                space.shading.type = draw_shading
+            if draw_color_type is not None and color_type != draw_color_type:
+                space.shading.color_type = draw_color_type
             for key, value in overlay_settings.items():
                 if saved[key] != value:
                     setattr(space.overlay, key, value)
@@ -266,6 +282,8 @@ class PreviewWidget(QtWidgets.QWidget):
                 obj.show_in_front = False
             if space.shading.type != shading:
                 space.shading.type = shading
+            if space.shading.color_type != color_type:
+                space.shading.color_type = color_type
             for key, value in saved.items():
                 if getattr(space.overlay, key) != value:
                     setattr(space.overlay, key, value)
