@@ -7,6 +7,7 @@ pick a side of the model's bounding box, in the Origin step one of its snap poin
 """
 
 import math
+import time
 
 import bpy
 import gpu
@@ -21,6 +22,9 @@ FOV = math.radians(40)
 _PITCH_LIMIT = math.radians(89)
 # A press that moves less than this (px) is a click, not an orbit.
 _CLICK_SLOP = 4
+# Render fewer pixels during navigation; restore full resolution when it stops.
+_DRAG_RESOLUTION = 0.25
+_ZOOM_SETTLE_SECONDS = 0.2
 _BOX_EDGES = ((0, 1), (1, 3), (3, 2), (2, 0), (4, 5), (5, 7), (7, 6), (6, 4), (0, 4), (1, 5), (2, 6), (3, 7))
 _HOVER = QtGui.QColor(255, 160, 40)
 _FRONT = QtGui.QColor(90, 200, 120)
@@ -132,8 +136,12 @@ class PreviewWidget(QtWidgets.QWidget):
         self._image = None
         self._bytes = None
         self._offscreen = None
+        self._drag_offscreen = None
         self._pending = False
         self._drag = None
+        self._interactive = False
+        self._zoom_deadline = 0.0
+        self._zoom_pending = False
         self._press = None  # where the left button went down, to tell a click from an orbit
         self._mvp = None  # projection @ view of the last draw, to put the box on the image
         # Picking: the model, the conventions, what a click calls with (object name, face or snap point key)
@@ -211,11 +219,15 @@ class PreviewWidget(QtWidgets.QWidget):
             self.update()
             return
         space, region = view
-        ratio = self.devicePixelRatioF()
+        ratio = self.devicePixelRatioF() * (_DRAG_RESOLUTION if self._interactive else 1.0)
         width, height = max(1, int(self.width() * ratio)), max(1, int(self.height() * ratio))
-        if self._offscreen is None or (self._offscreen.width, self._offscreen.height) != (width, height):
-            self.free()
-            self._offscreen = gpu.types.GPUOffScreen(width, height, format='RGBA8')
+        name = '_drag_offscreen' if self._interactive else '_offscreen'
+        offscreen = getattr(self, name)
+        if offscreen is None or (offscreen.width, offscreen.height) != (width, height):
+            if offscreen is not None:
+                offscreen.free()
+            offscreen = gpu.types.GPUOffScreen(width, height, format='RGBA8')
+            setattr(self, name, offscreen)
 
         near, far = self.distance * 0.01, self.distance * 100 + 100
         projection = _perspective(width / height, near, far)
@@ -246,8 +258,8 @@ class PreviewWidget(QtWidgets.QWidget):
                     setattr(space.overlay, key, value)
             context = bpy.context
             view_matrix = self._view_matrix()
-            self._offscreen.draw_view3d(context.scene, context.view_layer, space, region,
-                                        view_matrix, projection, do_color_management=True)
+            offscreen.draw_view3d(context.scene, context.view_layer, space, region,
+                                  view_matrix, projection, do_color_management=True)
             self._mvp = projection @ view_matrix
         finally:
             for obj in in_front:
@@ -259,7 +271,7 @@ class PreviewWidget(QtWidgets.QWidget):
                     setattr(space.overlay, key, value)
             drawing = False
 
-        buffer = self._offscreen.texture_color.read()
+        buffer = offscreen.texture_color.read()
         buffer.dimensions = width * height * 4
         pixels = np.array(buffer, dtype=np.uint8).reshape(height, width, 4)[::-1]  # GPU rows start at the bottom
         pixels = np.ascontiguousarray(pixels)
@@ -271,9 +283,11 @@ class PreviewWidget(QtWidgets.QWidget):
         self.update()
 
     def free(self):
-        if self._offscreen is not None:
-            self._offscreen.free()
-            self._offscreen = None
+        for name in ('_offscreen', '_drag_offscreen'):
+            offscreen = getattr(self, name)
+            if offscreen is not None:
+                offscreen.free()
+                setattr(self, name, None)
 
     # MARK: picking
 
@@ -477,7 +491,7 @@ class PreviewWidget(QtWidgets.QWidget):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtGui.QColor(40, 40, 40))
         if self._image is not None and not self.message:
-            painter.drawImage(0, 0, self._image)
+            painter.drawImage(self.rect(), self._image)
             self._paint_pick(painter)
         if self.message:
             painter.setPen(QtGui.QColor(160, 160, 160))
@@ -519,6 +533,7 @@ class PreviewWidget(QtWidgets.QWidget):
         mode, last = self._drag
         delta = event.position() - last
         self._drag = (mode, event.position())
+        self._interactive = True
         if mode == 'ORBIT':
             self.yaw -= delta.x() * 0.01
             self.pitch = max(-_PITCH_LIMIT, min(_PITCH_LIMIT, self.pitch + delta.y() * 0.01))
@@ -530,6 +545,9 @@ class PreviewWidget(QtWidgets.QWidget):
 
     def mouseReleaseEvent(self, event):
         self._drag = None
+        if self._interactive and not self._zoom_pending:
+            self._interactive = False
+            self.request()
         if self._press is not None:
             self._press = None
             target = self._target_at(event.position())
@@ -545,5 +563,30 @@ class PreviewWidget(QtWidgets.QWidget):
 
     def wheelEvent(self, event):
         steps = event.angleDelta().y() / 120
+        if not steps:
+            return
         self.distance = max(0.01, self.distance * 0.85 ** steps)
+        self._interactive = True
+        self._zoom_deadline = time.monotonic() + _ZOOM_SETTLE_SECONDS
+        if not self._zoom_pending:
+            self._zoom_pending = True
+            bpy.app.timers.register(self._finish_zoom, first_interval=_ZOOM_SETTLE_SECONDS)
         self.request()
+
+    def _finish_zoom(self):
+        try:
+            if not self.isVisible():
+                self._zoom_pending = False
+                self._interactive = False
+                return None
+        except RuntimeError:
+            return None  # the Qt object was destroyed
+        remaining = self._zoom_deadline - time.monotonic()
+        if remaining > 0:
+            return remaining
+        if self._drag is not None:
+            return _ZOOM_SETTLE_SECONDS
+        self._zoom_pending = False
+        self._interactive = False
+        self.request()
+        return None

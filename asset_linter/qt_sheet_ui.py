@@ -340,7 +340,6 @@ class SheetWindow(QtWidgets.QWidget):
         super().__init__(parent)
         self.setObjectName("AssetLinterSheet")
         self.setWindowTitle("Asset Linter")
-        self.resize(1480, 780)
 
         self.model = SheetModel(self)
         splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
@@ -360,7 +359,12 @@ class SheetWindow(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 8)
         layout.setSpacing(6)
-        layout.addWidget(splitter, 1)
+        # Keep the window usable on displays narrower than the three panels' combined minimum.
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setWidget(splitter)
+        layout.addWidget(scroll, 1)
         layout.addWidget(self.status)
         self._shown_stage = None
         self._guid_note = ""  # shown once in the status line after GUIDs were given
@@ -369,6 +373,14 @@ class SheetWindow(QtWidgets.QWidget):
 
         self.setStyleSheet(_stylesheet())
         self.set_view_mode('DETAILED')
+
+        screen = QtGui.QGuiApplication.screenAt(QtGui.QCursor.pos()) or QtGui.QGuiApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            self.resize(min(1480, int(available.width() * 0.95)), min(780, int(available.height() * 0.90)))
+            self.move(available.center() - self.rect().center())
+        else:
+            self.resize(1480, 780)
 
         # blender-qt only flushes posted events and never runs processEvents(), so QTimers never fire.
         # Deferred work goes through Blender timers instead.
