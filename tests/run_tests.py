@@ -818,6 +818,26 @@ def test_origin():
     bpy.context.view_layer.update()
     assert origin.current_point(chair) == (1, 1, 0) and origin.check(twin, s).ok
 
+    # Keep as is: an origin the rule flags but the person placed on purpose stays put, even off every snap
+    # point, and passes as set by hand until Back to Auto.
+    from mathutils import Matrix
+    chair.data.transform(Matrix.Translation((0.03, -0.07, -0.11)))
+    chair.data.update()
+    bpy.context.view_layer.update()
+    origin.clear_cache()
+    assert not origin.check(chair, s).ok and origin.current_point(chair) is None and rules.can_keep(row, s)
+    points = {o.name: world_points(o) for o in (chair, twin, child)}
+    location = chair.matrix_world.translation.copy()
+    assert rules.keep_as_is(row, s) and not rules.keep_as_is(row, s)
+    bpy.context.view_layer.update()
+    for obj in (chair, twin, child):
+        assert all((a - b).length < 1e-5 for a, b in zip(world_points(obj), points[obj.name])), obj.name
+    assert (chair.matrix_world.translation - location).length < 1e-6
+    assert origin.check(twin, s).manual and rules.evaluate(row, s).status == "OK"
+    assert rules.info_text(row).startswith("Set by hand · custom point"), rules.info_text(row)
+    origin.set_auto(chair)
+    assert rules.apply_fix(row, s)
+
 
 def test_front():
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -869,6 +889,28 @@ def test_front():
     evaluation = rules.evaluate(rows["SM_Chair"], s)
     assert evaluation.status == "WARNING" and not evaluation.suggestion  # a person has to pick
     assert not rules.apply_fix(rows["SM_Chair"], s)
+    assert not rules.can_keep(rows["SM_Chair"], s)  # Keep As Is is for origins only
+
+    # Only meshes have a front; a curve still has its origin checked.
+    curve_data = bpy.data.curves.new("CV_Rail", 'CURVE')
+    spline = curve_data.splines.new('POLY')
+    spline.points.add(1)
+    spline.points[0].co, spline.points[1].co = (0, 0, 0, 1), (1, 0.2, 0.3, 1)
+    rail = bpy.data.objects.new("CV_Rail", curve_data)
+    scene.collection.objects.link(rail)
+    lamp = bpy.data.objects.new("LT_Lamp", bpy.data.lights.new("LT_Lamp", 'POINT'))
+    scene.collection.objects.link(lamp)
+    marker_empty = bpy.data.objects.new("EM_Marker", None)
+    scene.collection.objects.link(marker_empty)
+    bpy.context.view_layer.update()
+    scanner.scan(bpy.context, state)
+    names = {i.obj.name for i in state.items if i.kind == 'FRONT'}
+    assert names == {"SW_Light", "SM_Chair", "SM_Chair_02", "SM_Cushion"}, names
+    assert "CV_Rail" in {i.obj.name for i in state.items if i.kind == 'ORIGIN'}
+    for obj in (rail, lamp, marker_empty):
+        bpy.data.objects.remove(obj)
+    scanner.scan(bpy.context, state)
+    rows = {i.obj.name: i for i in state.items if i.kind == 'FRONT'}
 
     # Picking +X: the mesh turns so that side faces -Y, both instances and the child stay put on screen.
     before = {o.name: world_points(o) for o in (chair, twin, cushion)}

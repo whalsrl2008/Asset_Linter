@@ -237,7 +237,7 @@ def _scan(context, state):
             item.instance_key = _instance_key(obj)
             item.instances = shared.get(item.instance_key, 1)
     for obj in objects:
-        if front.applies(obj, s):
+        if hierarchy.is_model(obj, s):
             item = state.items.add()
             item.kind = 'ORIGIN'
             item.obj = obj

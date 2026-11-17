@@ -88,6 +88,13 @@ KO = {
     "Where the object is installed; decides where its origin belongs.\nStored in the custom property 'mount'.":
         "오브젝트가 설치되는 곳. 원점 위치를 정합니다.\n커스텀 프로퍼티 'mount'에 저장됩니다.",
     "Back to Auto": "자동으로 되돌리기",
+    "Keep As Is": "현재대로 유지", "Keep Selected As Is": "선택 항목 현재대로 유지", "Kept as is": "현재대로 유지함",
+    "Already right: keep the origin where it is and stop checking it (nothing moves; Back to Auto undoes it)":
+        "이미 맞음: 원점을 지금 위치 그대로 두고 더 검사하지 않음 (아무것도 안 움직임, '자동으로 되돌리기'로 취소)",
+    "Accept the selected origins where they are now; nothing moves (Back to Auto undoes it)":
+        "선택한 원점을 지금 위치 그대로 인정. 아무것도 안 움직임 ('자동으로 되돌리기'로 취소)",
+    "Already right: accept this origin where it is now, without moving anything (it counts as set by hand)":
+        "이미 맞음: 원점을 지금 위치 그대로 인정. 아무것도 안 움직임 (직접 지정으로 처리)",
     "Let the mount rule check this origin again; it stays where it is until you fix it":
         "설치 위치 규칙으로 다시 검사. 고치기 전까지 원점은 그대로",
     "Click a point on the box in the preview to set the origin by hand": "미리보기 상자의 점을 클릭하면 원점을 직접 지정",
@@ -296,6 +303,7 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
      lambda m: f"{ {'Grouped': '묶음', 'Turned': '회전', 'Moved the origin of': '원점 이동', 'Applied the scale of': '스케일 적용', 'Renamed': '이름 변경'}[m.group(1)]}: {m.group(2)}개"),
     (r"^GUIDs given to (\d+) object\(s\)$", r"GUID 부여: 오브젝트 \1개"),
     (r"^Front of (.+): (\S+) now faces (\S+)$", r"\1 정면: \2가 이제 \3을 향함"),
+    (r"^Kept (\d+) item\(s\) as is$", r"현재대로 유지: \1개"),
     (r"^Origin of (.+): (.+) \(set by hand\)$", lambda m: f"{m.group(1)} 원점: {_point(m.group(2))} (직접 지정)"),
     (r"^Origin of (.+): checked by its mount again$", r"\1 원점: 다시 설치 위치 규칙으로 검사"),
     (r"^Mount: (.+)$", r"설치 위치: \1"),

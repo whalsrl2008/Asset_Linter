@@ -10,7 +10,8 @@ a wall, otherwise a floor object.
 
 A person can also put the origin on any of the 27 snap points of the box (corners, edge middles, face
 centers, the center) by hand. The data is then marked "origin_manual", shared by every instance, and the
-rule leaves it alone until it is set back to automatic.
+rule leaves it alone until it is set back to automatic. When the origin is already where the person wants
+it but the rule disagrees (a custom point, say), "keep" marks it the same way without moving anything.
 """
 
 from typing import NamedTuple
@@ -219,6 +220,12 @@ def set_point(obj, key):
     """Put the origin on a snap point by hand; the rule no longer checks it."""
     low, high = box(obj)
     _move(obj, point(low, high, key))
+    obj.data[MANUAL_KEY] = True
+    _cache.clear()
+
+
+def keep(obj):
+    """Accept the origin where it is now: marked as set by hand, nothing moves."""
     obj.data[MANUAL_KEY] = True
     _cache.clear()
 

@@ -485,12 +485,14 @@ class SheetWindow(QtWidgets.QWidget):
         self.apply_selected_button.clicked.connect(self.apply_selected)
         self.apply_visible_button = QtWidgets.QPushButton("Apply All Visible")
         self.apply_visible_button.clicked.connect(self.apply_visible)
+        self.keep_button = QtWidgets.QPushButton("Keep Selected As Is")
+        self.keep_button.clicked.connect(self.keep_selected)
         self.export_button = QtWidgets.QPushButton("Export USDZ…")
         self.export_button.setToolTip("Scan again and export; refused while names have errors")
         self.export_button.clicked.connect(self.export_usdz)
         bottom = QtWidgets.QHBoxLayout()
         bottom.addStretch(1)
-        for widget in (self.apply_selected_button, self.apply_visible_button, self.export_button):
+        for widget in (self.keep_button, self.apply_selected_button, self.apply_visible_button, self.export_button):
             bottom.addWidget(widget)
 
         panel = QtWidgets.QWidget()
@@ -741,6 +743,9 @@ class SheetWindow(QtWidgets.QWidget):
         self.apply_selected_button.setVisible(not export_step)
         self.apply_visible_button.setVisible(not export_step)
         self.export_button.setVisible(export_step)
+        self.keep_button.setVisible(scanned and state.stage == 'ORIGIN')
+        self.keep_button.setToolTip(
+            i18n.tr("Accept the selected origins where they are now; nothing moves (Back to Auto undoes it)"))
         grouping = state.stage == 'HIERARCHY'
         self.apply_selected_button.setText(i18n.tr("Group Selected" if grouping else "Apply to Selected"))
         self.apply_visible_button.setText(i18n.tr("Group All Visible" if grouping else "Apply All Visible"))
@@ -872,6 +877,20 @@ class SheetWindow(QtWidgets.QWidget):
         answer = QtWidgets.QMessageBox.question(self, "Asset Linter", f"Apply suggestions to {len(rows)} visible rows?")
         if answer == QtWidgets.QMessageBox.Yes:
             self._apply(rows)
+
+    def keep_selected(self):
+        """Origin and Front steps: the selected rows were already right, accept them without changes."""
+        scene = bpy.context.scene
+        state, s = scene.asset_linter, scene.asset_linter_conv
+        rows = [self._row_at(i) for i in self.table.selectionModel().selectedRows()]
+        with bpy.context.temp_override(**_override()):
+            kept = sum(rules.keep_as_is(state.items[row.index], s) for row in rows if row.index < len(state.items))
+            if kept:
+                if state.stage == 'ORIGIN':
+                    operators.rescan_keeping_stage(bpy.context, state)
+                bpy.ops.ed.undo_push(message="Asset Linter: Keep As Is")
+        _redraw_blender()
+        self.refresh(f"Kept {kept} item(s) as is")
 
     def _apply(self, rows):
         scene = bpy.context.scene

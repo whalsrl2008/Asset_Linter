@@ -146,6 +146,8 @@ def _details(layout, state, s):
         sub = box.column(align=True)
         if origin.is_manual(target):
             sub.operator("asset_linter.origin_auto", icon='LOOP_BACK')
+        elif rules.can_keep(item, s):
+            sub.operator("asset_linter.keep_as_is", icon='CHECKMARK')
         sub.label(text="Or click a point on its box in the sheet window's preview", icon='INFO')
     else:
         expected = rules.expected(item, s)

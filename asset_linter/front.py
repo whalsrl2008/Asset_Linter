@@ -5,6 +5,7 @@ local bounding box. The mesh is then turned about its origin (in 90° steps arou
 points along the front axis, and the object is turned back the same amount, so nothing moves on
 screen; only the local axes change. The axis the front was set against is kept on the data
 ("front_axis"), shared by every instance, so changing the convention later is a fix, not a redo.
+Only meshes have a front: curves, lights, empties and the like are not checked.
 """
 
 import math
@@ -46,8 +47,8 @@ def face_name(axis, side):
 
 
 def applies(obj, s):
-    """Models with geometry of their own; floor planes and walls have no front to pick."""
-    return origin.applies(obj) and not hierarchy.is_plane(obj, s) and not hierarchy.is_wall(obj, s)
+    """Mesh models; curves, lights and empties have no front worth setting, floor planes and walls none to pick."""
+    return obj.type == 'MESH' and hierarchy.is_model(obj, s)
 
 
 def check(obj, s):

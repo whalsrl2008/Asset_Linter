@@ -906,6 +906,22 @@ def _evaluate_front(item, s):
 WALL_SUGGESTION = "ifc_class = " + hierarchy.WALL_CLASS
 
 
+def can_keep(item, s):
+    """True when an Origin row is flagged and its origin can be accepted where it is."""
+    if item.kind != 'ORIGIN' or item.target is None:
+        return False
+    rule = origin.check(item.target, s)
+    return rule is not None and not rule.ok
+
+
+def keep_as_is(item, s):
+    """Accept the row's origin as already right, without moving anything. True when something changed."""
+    if not can_keep(item, s):
+        return False
+    origin.keep(item.target)
+    return True
+
+
 def apply_fix(item, s):
     """Apply the row's suggestion: rename, move the origin, turn the front or group under the plane's space.
     True when something changed."""

@@ -197,6 +197,30 @@ class ASSETLINTER_OT_origin_auto(Operator):
         return {'FINISHED'}
 
 
+class ASSETLINTER_OT_keep_as_is(Operator):
+    bl_idname = "asset_linter.keep_as_is"
+    bl_label = "Keep As Is"
+    bl_description = ("Already right: accept this origin where it is now, without moving anything "
+                      "(it counts as set by hand)")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        state, s = context.scene.asset_linter, context.scene.asset_linter_conv
+        return 0 <= state.active_index < len(state.items) and rules.can_keep(state.items[state.active_index], s)
+
+    def execute(self, context):
+        state, s = _state(context)
+        item = state.items[state.active_index]
+        if not rules.keep_as_is(item, s):
+            return {'CANCELLED'}
+        if item.kind == 'ORIGIN':
+            rescan_keeping_stage(context, state)
+        guid.auto_assign(state, rules.stage_counts(state, s))
+        _report(self, {'INFO'}, "Kept as is")
+        return {'FINISHED'}
+
+
 class ASSETLINTER_OT_scale_split(Operator):
     bl_idname = "asset_linter.scale_split"
     bl_label = "Make Single User & Apply"
@@ -520,6 +544,7 @@ classes = (
     ASSETLINTER_OT_apply_suggestion,
     ASSETLINTER_OT_set_front,
     ASSETLINTER_OT_origin_auto,
+    ASSETLINTER_OT_keep_as_is,
     ASSETLINTER_OT_scale_split,
     ASSETLINTER_OT_scale_reset,
     ASSETLINTER_OT_preset_save,

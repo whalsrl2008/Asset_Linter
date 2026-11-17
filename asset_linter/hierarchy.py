@@ -15,6 +15,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 from . import conventions as cv
+from . import origin
 
 SPACE_CLASS = "IfcSpace"
 SPACE_PREFIX = "SPC_"
@@ -36,6 +37,11 @@ def is_wall(obj, s):
     """Walls (the convention's wall pattern) bound the spaces rather than stand in them."""
     walls = [p.strip() for p in s.wall_pattern.split(",") if p.strip()]
     return obj.type == 'MESH' and any(fnmatch.fnmatchcase(obj.name, p) for p in walls)
+
+
+def is_model(obj, s):
+    """Objects with geometry of their own that stand in a space: not floor planes or walls."""
+    return origin.applies(obj) and not is_plane(obj, s) and not is_wall(obj, s)
 
 
 def planes(objects, s):

@@ -550,7 +550,10 @@ class DetailsPanel(QtWidgets.QScrollArea):
             form.addRow("Origin", row)
         else:
             form.addRow("Origin", self._value(where))
-        hint = self._value("Click a point on the box in the preview to set the origin by hand")
+        if not rule.ok:
+            self._keep_row(form, "Already right: keep the origin where it is and stop checking it "
+                                 "(nothing moves; Back to Auto undoes it)")
+        hint =self._value("Click a point on the box in the preview to set the origin by hand")
         hint.setObjectName("hint")
         form.addRow(hint)
 
@@ -656,6 +659,28 @@ class DetailsPanel(QtWidgets.QScrollArea):
             button.clicked.connect(lambda _checked=False, face=face: self._set_front(face))
             buttons.addWidget(button)
         form.addRow("Front side", buttons)
+
+    def _keep_row(self, form, tip):
+        keep = QtWidgets.QPushButton("Keep As Is")
+        keep.setToolTip(tip)
+        keep.clicked.connect(self._keep)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(keep)
+        row.addStretch(1)
+        form.addRow("Or", row)
+
+    def _keep(self):
+        scene = bpy.context.scene
+        state = scene.asset_linter
+        if not 0 <= self.index < len(state.items):
+            return
+        item = state.items[self.index]
+        with bpy.context.temp_override(**self.override()):
+            if rules.keep_as_is(item, scene.asset_linter_conv):
+                if item.kind == 'ORIGIN':
+                    operators.rescan_keeping_stage(bpy.context, state)
+                bpy.ops.ed.undo_push(message="Asset Linter: Keep As Is")
+        self.on_change("Kept as is")
 
     def _set_front(self, face):
         obj = self._target()
