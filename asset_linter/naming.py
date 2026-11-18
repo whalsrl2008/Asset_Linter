@@ -27,7 +27,8 @@ TEXTURE_WORDS = {
 # Category codes: a mesh is named <type>_<CATEGORY>_<Name><NN>[_<Part>], e.g. SM_FUR_Chair01.
 CATEGORIES = {
     "STR": "Structure", "OPN": "Opening", "FUR": "Furniture", "APP": "Appliance", "LIT": "Lighting",
-    "ELE": "Electrical", "HVC": "HVAC", "PLB": "Plumbing", "SNS": "Sensor", "FIR": "Fire", "ETC": "Other",
+    "ELE": "Electrical", "HVC": "HVAC", "PLB": "Plumbing", "SNS": "Sensor", "FIR": "Fire", "SGN": "Sign",
+    "ETC": "Other",
 }
 FALLBACK_CATEGORY = "ETC"
 IFC_CATEGORIES = {
@@ -42,6 +43,7 @@ IFC_CATEGORIES = {
     "IfcSanitaryTerminal": "PLB", "IfcValve": "PLB",
     "IfcSensor": "SNS",
     "IfcFireSuppressionTerminal": "FIR",
+    "IfcSign": "SGN",
     "IfcBuildingElementProxy": "ETC",
 }
 # The spatial levels keep a prefix of their own: they are containers, mostly Empties.
@@ -94,6 +96,7 @@ IFC_PREFIXES = {
     "IfcValve": "VLV_",
     "IfcSensor": "SNS_",
     "IfcFireSuppressionTerminal": "FS_",
+    "IfcSign": "SGN_",
     "IfcCommunicationsAppliance": "COM_",
     "IfcElectricAppliance": "APP_",
     "IfcFurniture": "FUR_",
@@ -163,6 +166,7 @@ CATEGORY_WORDS = {
     "PLB": ("toilet", "sink", "basin", "faucet", "shower", "bathtub", "tub", "valve"),
     "SNS": ("sensor", "detector"),
     "FIR": ("sprinkler", "extinguisher"),
+    "SGN": ("sign", "signage", "signboard", "nameplate"),
 }
 _WORD_CATEGORIES = {word: code for code, words in CATEGORY_WORDS.items() for word in words}
 

@@ -174,7 +174,7 @@ Preferences → Add-ons → Asset Linter의 **Language**에서 English / 한국�
 
 | 대상 | 기본 규칙 |
 |---|---|
-| 오브젝트 | 메시: `<타입>_<분류>_<이름><번호>[_<부위>]` (예: `SM_FUR_Chair01`, `SM_STR_Room01_Wall`, `SM_APP_AirPurifier01`). 분류 코드(`STR`·`OPN`·`FUR`·`APP`·`LIT`·`ELE`·`HVC`·`PLB`·`SNS`·`FIR`·`ETC`)는 `ifc_class`를 따릅니다. Light 오브젝트: `LGT_<종류>_<조명기구 이름>` (`SM_LIT_LightBulb01`의 자식 `LGT_Point_LightBulb01`, Sun만 단독 `LGT_Sun_Main01`). 다른 타입: `<타입>_<이름><번호>` (`CAM_Main01`). 번호는 필수이고 자릿수는 **Number Digits**(기본 2, 정확히 그 자릿수)로 정합니다. 공간 계층(`BLDG_Dong101`, `LV_Floor12`, `SPC_Unit1203`)의 번호는 의미 있는 숫자라 자릿수를 검사하지 않습니다. Alt+D 인스턴스의 `.001`은 허용합니다. 자세한 규칙은 Convention.md 1·5절 |
+| 오브젝트 | 메시: `<타입>_<분류>_<이름><번호>[_<부위>]` (예: `SM_FUR_Chair01`, `SM_STR_Room01_Wall`, `SM_APP_AirPurifier01`). 분류 코드(`STR`·`OPN`·`FUR`·`APP`·`LIT`·`ELE`·`HVC`·`PLB`·`SNS`·`FIR`·`SGN`·`ETC`)는 `ifc_class`를 따릅니다. Light 오브젝트: `LGT_<종류>_<조명기구 이름>` (`SM_LIT_LightBulb01`의 자식 `LGT_Point_LightBulb01`, Sun만 단독 `LGT_Sun_Main01`). 다른 타입: `<타입>_<이름><번호>` (`CAM_Main01`). 번호는 필수이고 자릿수는 **Number Digits**(기본 2, 정확히 그 자릿수)로 정합니다. 공간 계층(`BLDG_Dong101`, `LV_Floor12`, `SPC_Unit1203`)의 번호는 의미 있는 숫자라 자릿수를 검사하지 않습니다. Alt+D 인스턴스의 `.001`은 허용합니다. 자세한 규칙은 Convention.md 1·5절 |
 | 머티리얼 | Shared `M_<Type>_<MaterialName>_<Color>_<NN>_<Prm|Tex>` (예: `M_Met_Painted_Yel_01_Prm`), Unique `M_<분류>_<AssetName>_<Part>_<NN>_<Prm|Tex>` (예: `M_FUR_Chair_Seat_01_Tex`). Prm/Tex는 셰이더의 이미지 텍스처 유무로 자동 판정. `MI_`는 Blender에서 쓰지 않음 |
 | 텍스처 | 머티리얼 이름의 `M_`→`T_`, Property→MapType (예: `T_Met_Painted_Yel_01_BC`). MapType은 셰이더 연결로 판별(`BC` `N` `M` `R` `ORM` `MRA` `E` `A` `SSS` `CC` `TR` `H` `S`). 파일 이름이 이미지 이름과 같은지, Pack 여부, `03_Textures`·`textures` 폴더 안인지도 검사 |
 

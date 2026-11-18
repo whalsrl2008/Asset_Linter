@@ -144,7 +144,7 @@ KO = {
     "Wood": "목재", "Fabric": "직물", "Glass": "유리", "Rubber, silicone": "고무, 실리콘", "Paint, coating": "도장, 코팅",
     "Emissive": "발광", "Ceramic, porcelain, tile": "세라믹, 도기, 타일", "Leather": "가죽", "Paper, cardboard": "종이, 골판지",
     "Structure": "구조·건축", "Opening": "개구부", "Furniture": "가구", "Appliance": "가전", "Lighting": "조명기구",
-    "Electrical": "전기", "HVAC": "냉난방·공조", "Plumbing": "위생·배관", "Sensor": "센서", "Fire": "소방", "Other": "기타",
+    "Electrical": "전기", "HVAC": "냉난방·공조", "Plumbing": "위생·배관", "Sensor": "센서", "Fire": "소방", "Sign": "표지", "Other": "기타",
     "Red": "빨강", "Orange": "주황", "Yellow": "노랑", "Green": "초록", "Blue": "파랑", "Transparent": "투명",
     "Silver": "은색", "Gold": "금색", "White": "흰색", "Black": "검정", "Gray": "회색", "Brown": "갈색", "Beige": "베이지",
     "Ivory": "아이보리", "Khaki": "카키", "Copper": "구리색", "Pink": "분홍", "Purple": "보라", "Navy": "남색",

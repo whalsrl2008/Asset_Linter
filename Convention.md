@@ -299,13 +299,14 @@ Color Ramp, Mix, Math 같은 중간 노드는 통과해서 따라갑니다. 판�
 | `PLB` | 위생·배관 | `IfcSanitaryTerminal`, `IfcValve` |
 | `SNS` | 센서 | `IfcSensor` |
 | `FIR` | 소방 | `IfcFireSuppressionTerminal` |
+| `SGN` | 표지·안내판 | `IfcSign` |
 | `ETC` | 기타 | `IfcBuildingElementProxy`, `ifc_class` 없음 |
 
 조명기구 코드를 `LGT`가 아닌 `LIT`로 한 것은 Blender 라이트 오브젝트 접두사 `LGT_`와 헷갈리지 않게 하려는 것입니다.
 
 공간 계층은 분류 코드 대신 계층 접두사를 씁니다: `IfcProject` → `PRJ_`, `IfcSite` → `SITE_`, `IfcBuilding` → `BLDG_`, `IfcBuildingStorey` → `LV_`, `IfcSpace` → `SPC_`. Hierarchy 단계가 만드는 공간 Empty는 바닥 Plane 이름에서 이름 부분을 가져옵니다(`SM_STR_Living01_Floor` → `SPC_Living01`).
 
-> 분류 코드 표는 코드(`asset_linter/rules.py`의 `CATEGORIES`, `IFC_CATEGORIES`)에 고정되어 있고, JSON 프리셋에는 들어가지 않습니다.
+> 분류 코드 표는 코드(`asset_linter/naming.py`의 `CATEGORIES`, `IFC_CATEGORIES`)에 고정되어 있고, JSON 프리셋에는 들어가지 않습니다.
 
 ### 5.2 IFC 클래스별 접두사 (`object_categories = false`)
 
@@ -323,10 +324,10 @@ Color Ramp, Mix, Math 같은 중간 노드는 통과해서 따라갑니다. 판�
 | 벽 / 슬래브 / 마감 / 문 / 창 / 난간 | `IfcWall` / `IfcSlab` / `IfcCovering` / `IfcDoor` / `IfcWindow` / `IfcRailing` | `WAL_` / `SLB_` / `CVR_` / `DR_` / `WIN_` / `RAIL_` |
 | 분전반 / 조명 / 스위치 / 콘센트 | `IfcElectricDistributionBoard` / `IfcLightFixture` / `IfcSwitchingDevice` / `IfcOutlet` | `DB_` / `LT_` / `SW_` / `OUT_` |
 | 냉난방기 / 보일러 / 온도조절기 / 디퓨저 / 전열교환기 | `IfcUnitaryEquipment` / `IfcBoiler` / `IfcUnitaryControlElement` / `IfcAirTerminal` / `IfcAirToAirHeatRecovery` | `AC_` / `BLR_` / `TC_` / `AT_` / `HRV_` |
-| 위생기구 / 밸브 / 센서 / 스프링클러 | `IfcSanitaryTerminal` / `IfcValve` / `IfcSensor` / `IfcFireSuppressionTerminal` | `SAN_` / `VLV_` / `SNS_` / `FS_` |
+| 위생기구 / 밸브 / 센서 / 스프링클러 / 표지 | `IfcSanitaryTerminal` / `IfcValve` / `IfcSensor` / `IfcFireSuppressionTerminal` / `IfcSign` | `SAN_` / `VLV_` / `SNS_` / `FS_` / `SGN_` |
 | 통신기기 / 가전 / 가구 / 기타 | `IfcCommunicationsAppliance` / `IfcElectricAppliance` / `IfcFurniture` / `IfcBuildingElementProxy` | `COM_` / `APP_` / `FUR_` / `SM_` |
 
-> 현재 이 표는 코드(`asset_linter/rules.py`의 `IFC_PREFIXES`)에 고정되어 있고, JSON 프리셋에는 들어가지 않습니다. 클래스를 추가하거나 접두사를 바꾸려면 이 표를 수정해야 합니다.
+> 현재 이 표는 코드(`asset_linter/naming.py`의 `IFC_PREFIXES`)에 고정되어 있고, JSON 프리셋에는 들어가지 않습니다. 클래스를 추가하거나 접두사를 바꾸려면 이 표를 수정해야 합니다.
 
 이 방식의 본문은 보통 `<실>_<설명>[_<번호>]` 형식입니다. 예: `LT_Living_Main`, `SNS_Kitchen_Gas`, `WAL_Ext_01`. 이 방식을 쓸 때는 `floor_pattern`·`wall_pattern`도 `SLB_*`·`WAL_*`로 바꿔 주세요.
 
@@ -376,6 +377,7 @@ Color Ramp, Mix, Math 같은 중간 노드는 통과해서 따라갑니다. 판�
   - `PLB`: Toilet, Sink, Basin, Faucet, Shower, Bathtub, Tub, Valve
   - `SNS`: Sensor, Detector
   - `FIR`: Sprinkler, Extinguisher
+  - `SGN`: Sign, Signage, Signboard, Nameplate
   - 예: `Ceiling` → `SM_STR_Ceiling01`, `Door.001` → `SM_OPN_Door01`, `WallLamp` → `SM_LIT_WallLamp01`
   - 추정은 제안 이름에만 쓰입니다. 검사는 `ifc_class`와 이름의 분류 코드로 합니다.
 - 인스턴스는 한 이름을 같이 씁니다. 규칙에 맞는 인스턴스가 있으면 그 이름에 다음 `.NNN`을 붙이고(`chair copy` → `SM_FUR_Chair01.002`), 하나도 없으면 오류가 가장 적은 인스턴스(같으면 이름순)의 제안 이름을 기준으로 합니다. 예: `SM_Bench`, `SM_Bench_02`, `bench copy` → `SM_ETC_Bench01`, `SM_ETC_Bench01.001`, `SM_ETC_Bench01.002`
