@@ -93,8 +93,25 @@ KO = {
         "이미 맞음: 원점을 지금 위치 그대로 두고 더 검사하지 않음 (아무것도 안 움직임, '자동으로 되돌리기'로 취소)",
     "Accept the selected origins where they are now; nothing moves (Back to Auto undoes it)":
         "선택한 원점을 지금 위치 그대로 인정. 아무것도 안 움직임 ('자동으로 되돌리기'로 취소)",
-    "Already right: accept this origin where it is now, without moving anything (it counts as set by hand)":
-        "이미 맞음: 원점을 지금 위치 그대로 인정. 아무것도 안 움직임 (직접 지정으로 처리)",
+    "Already right: accept this row as it is, without changing the model (an origin counts as set by hand, "
+    "normals pass until the mesh changes, a front no longer matters)":
+        "이미 맞음: 모델을 바꾸지 않고 지금 그대로 인정 (원점은 직접 지정, 노멀은 메시가 바뀔 때까지 통과, 정면은 상관없음으로 처리)",
+    "Kept": "유지", "Check Again": "다시 검사",
+    "Forget Keep As Is and check the faces again": "'현재대로 유지'를 풀고 면을 다시 검사",
+    "Kept as is: the normals pass until the mesh changes": "현재대로 유지: 메시가 바뀔 때까지 노멀 통과",
+    "Already right: accept the normals as they are and stop flagging them "
+    "(nothing turns; checked again when the mesh changes, or with Check Again)":
+        "이미 맞음: 노멀을 지금 그대로 인정하고 더 표시하지 않음 (아무것도 안 뒤집음, 메시가 바뀌거나 '다시 검사'를 누르면 다시 검사)",
+    "Accept the selected meshes' normals as they are; nothing turns (Check Again undoes it)":
+        "선택한 메시의 노멀을 지금 그대로 인정. 아무것도 안 뒤집음 ('다시 검사'로 취소)",
+    "Front doesn't matter": "정면 상관없음",
+    "Front doesn't matter: kept as is": "정면 상관없음: 현재대로 유지",
+    "Front doesn't matter: pick a side above to set one": "정면 상관없음: 위에서 면을 고르면 정면이 정해짐",
+    "The front doesn't matter for this model (round, symmetric): leave it as it is and stop flagging it "
+    "(nothing turns; picking a side sets it)":
+        "정면이 상관없는 모델(둥근 모양, 대칭): 그대로 두고 더 표시하지 않음 (아무것도 안 돌림, 면을 고르면 정면이 정해짐)",
+    "The selected models' front doesn't matter: leave them as they are (picking a side sets it)":
+        "선택한 모델은 정면 상관없음: 그대로 둠 (면을 고르면 정면이 정해짐)",
     "Let the mount rule check this origin again; it stays where it is until you fix it":
         "설치 위치 규칙으로 다시 검사. 고치기 전까지 원점은 그대로",
     "Click a point on the box in the preview to set the origin by hand": "미리보기 상자의 점을 클릭하면 원점을 직접 지정",
@@ -306,6 +323,7 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
     (r"^Kept (\d+) item\(s\) as is$", r"현재대로 유지: \1개"),
     (r"^Origin of (.+): (.+) \(set by hand\)$", lambda m: f"{m.group(1)} 원점: {_point(m.group(2))} (직접 지정)"),
     (r"^Origin of (.+): checked by its mount again$", r"\1 원점: 다시 설치 위치 규칙으로 검사"),
+    (r"^Normals of (.+): checked again$", r"\1 노멀: 다시 검사"),
     (r"^Mount: (.+)$", r"설치 위치: \1"),
     (r"^(Type|Material name|Color) added: (.+)$",
      lambda m: f"{ {'Type': '재질 종류', 'Material name': '표면 상태', 'Color': '색'}[m.group(1)]} 추가: {m.group(2)}"),
@@ -358,7 +376,7 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
 
 _FACES = {"Closed": "닫힘", "Open": "열림", "faces agree with their neighbours": "이웃 면과 방향 일치",
           "bottom face": "아랫면", "top face": "윗면", "wall side face": "벽 쪽 옆면",
-          "a side face (no wall within reach)": "옆면 (가까운 벽 없음)"}
+          "a side face (no wall within reach)": "옆면 (가까운 벽 없음)", "kept as is": "현재대로 유지"}
 _MOUNTS = {"floor": "바닥", "wall": "벽", "ceiling": "천장", "floor, guessed": "바닥, 추정",
            "wall, guessed": "벽, 추정", "ceiling, guessed": "천장, 추정", "auto": "자동"}
 _SLOT_KO = {"material name": "표면 상태", "color": "색", "variant number": "번호", "Prm/Tex": "Prm/Tex",

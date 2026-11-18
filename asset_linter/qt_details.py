@@ -564,6 +564,28 @@ class DetailsPanel(QtWidgets.QScrollArea):
         form.addRow("Normals", combo)
         shape = "Closed mesh" if result.closed else "Open mesh: only faces against their neighbours count"
         form.addRow("Shape", self._value(shape))
+        if result.kept:
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(self._value("Kept as is: the normals pass until the mesh changes"), 1)
+            again = QtWidgets.QPushButton("Check Again")
+            again.setToolTip("Forget Keep As Is and check the faces again")
+            again.clicked.connect(self._normals_check_again)
+            row.addWidget(again)
+            form.addRow("Kept", row)
+        elif rules.can_keep(item, s):
+            self._keep_row(form, "Already right: accept the normals as they are and stop flagging them "
+                                 "(nothing turns; checked again when the mesh changes, or with Check Again)")
+
+    def _normals_check_again(self):
+        obj = self._target()
+        if obj is None:
+            return
+        state = bpy.context.scene.asset_linter
+        with bpy.context.temp_override(**self.override()):
+            normals.check_again(obj)
+            operators.rescan_keeping_stage(bpy.context, state)
+            bpy.ops.ed.undo_push(message="Asset Linter: Check Normals Again")
+        self.on_change(f"Normals of {obj.data.name}: checked again")
 
     def _set_normals(self, direction):
         obj = self._target()
@@ -618,6 +640,11 @@ class DetailsPanel(QtWidgets.QScrollArea):
             button.clicked.connect(lambda _checked=False, face=face: self._set_front(face))
             buttons.addWidget(button)
         form.addRow("Front side", buttons)
+        if front.check(obj, s).state == front.KEPT:
+            form.addRow("Kept", self._value("Front doesn't matter: pick a side above to set one"))
+        elif rules.can_keep(item, s):
+            self._keep_row(form, "The front doesn't matter for this model (round, symmetric): leave it as it is "
+                                 "and stop flagging it (nothing turns; picking a side sets it)")
 
     def _keep_row(self, form, tip):
         keep = QtWidgets.QPushButton("Keep As Is")

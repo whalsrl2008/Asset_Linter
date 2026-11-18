@@ -8,6 +8,9 @@ local axes change. A tip keeps the origin on the same snap point of the box (bot
 bottom center), so the origin rule still holds. The axis the front was set against is kept on the data
 ("front_axis"), shared by every instance, so changing the convention later is a fix, not a redo.
 Only meshes have a front: curves, lights, empties and the like are not checked.
+
+When the front does not matter (a round table, a pot, a symmetric light), Keep As Is leaves the mesh as
+it is and stores ANY instead of an axis: it passes under any front axis. Picking a face later sets it.
 """
 
 import math
@@ -29,12 +32,14 @@ AXES = tuple(key for key, *_ in AXIS_ITEMS)
 # Faces of the local box, by the axis they face. The front axis itself is always level (AXIS_ITEMS).
 FACES = {"+X": (0, 1), "-X": (0, -1), "+Y": (1, 1), "-Y": (1, -1), "+Z": (2, 1), "-Z": (2, -1)}
 
-OK, UNSET, STALE = "OK", "UNSET", "STALE"
+ANY = "ANY"  # stored instead of an axis: the front does not matter
+
+OK, UNSET, STALE, KEPT = "OK", "UNSET", "STALE", "KEPT"
 
 
 class Result(NamedTuple):
-    state: str  # OK / UNSET / STALE
-    stored: str  # the axis the front was set against, "" when never set
+    state: str  # OK / UNSET / STALE / KEPT (front does not matter)
+    stored: str  # the axis the front was set against, ANY, "" when never set
 
 
 def direction(face):
@@ -55,6 +60,8 @@ def applies(obj, s):
 
 def check(obj, s):
     stored = str(obj.data.get(FRONT_KEY, "")) if obj.data is not None else ""
+    if stored == ANY:
+        return Result(KEPT, ANY)
     if stored not in AXES:
         return Result(UNSET, "")
     return Result(OK if stored == s.front_axis else STALE, stored)
@@ -118,5 +125,11 @@ def auto_face(obj, s):
 
 
 def current_face(obj, s):
-    """The local face that is the front now, or None when it was never set."""
-    return check(obj, s).stored or None
+    """The local face that is the front now, or None when it was never set or does not matter."""
+    stored = check(obj, s).stored
+    return stored if stored in FACES else None
+
+
+def keep(obj):
+    """The front does not matter: nothing turns, and it passes under any front axis."""
+    obj.data[FRONT_KEY] = ANY

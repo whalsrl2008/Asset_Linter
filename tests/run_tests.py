@@ -916,7 +916,7 @@ def test_front():
     evaluation = rules.evaluate(rows["SM_Chair"], s)
     assert evaluation.status == "WARNING" and not evaluation.suggestion  # a person has to pick
     assert not rules.apply_fix(rows["SM_Chair"], s)
-    assert not rules.can_keep(rows["SM_Chair"], s)  # Keep As Is is for origins only
+    assert rules.can_keep(rows["SM_Chair"], s)  # or Keep As Is when the front does not matter
 
     # Only meshes have a front; a curve still has its origin checked.
     curve_data = bpy.data.curves.new("CV_Rail", 'CURVE')
@@ -978,6 +978,26 @@ def test_front():
     assert front.check(chair, s).state == front.OK and front.check(twin, s).state == front.OK
     assert origin.check(chair, s).ok and origin.check(chair, s).mount == "floor"
     assert all(abs(abs(v) - round(abs(v))) < 1e-6 for row in chair.matrix_basis.to_3x3() for v in row)  # 90° steps
+
+    # Keep As Is: the cushion's front doesn't matter. Nothing turns, and it passes under any front axis.
+    cushion_row = rows["SM_Cushion"]
+    assert front.check(cushion, s).state == front.UNSET and rules.can_keep(cushion_row, s)
+    before = {"SM_Cushion": world_points(cushion)}
+    assert rules.keep_as_is(cushion_row, s)
+    unchanged((cushion,), before)
+    assert front.check(cushion, s).state == front.KEPT and rules.evaluate(cushion_row, s).status == "OK"
+    assert front.current_face(cushion, s) is None and front.auto_face(cushion, s) is None
+    assert not rules.can_keep(cushion_row, s)
+    s.front_axis = '+X'
+    assert rules.evaluate(cushion_row, s).status == "OK"  # never stale
+    s.front_axis = '-Y'
+    front.set_front(cushion, "-Y", s)  # picking a side sets it after all
+    assert front.check(cushion, s).state == front.OK and front.current_face(cushion, s) == "-Y"
+    # A stale front can also be kept as is instead of turned.
+    s.front_axis = '+X'
+    assert front.check(cushion, s).state == front.STALE and rules.keep_as_is(cushion_row, s)
+    assert front.check(cushion, s).state == front.KEPT
+    s.front_axis = '-Y'
 
 
 def place_item(state, name):
@@ -1512,6 +1532,24 @@ def test_normals():
     # Set by hand: the hall is an object seen from outside after all.
     outward_room[normals.KEY] = normals.OUTWARD
     assert ev(outward_room).status == cv.OK and not normals.check(outward_room).guessed
+
+    # Keep As Is: the normals pass as they are, until the mesh changes or Check Again.
+    assert rules.can_keep(rows[one_face.name], s) and not rules.can_keep(rows[good.name], s)
+    wrong_before = normals.check(one_face).wrong
+    assert rules.keep_as_is(rows[one_face.name], s)
+    assert ev(one_face).status == cv.OK and normals.check(one_face).kept and not rules.can_keep(rows[one_face.name], s)
+    assert steps.of('NORMALS').info(rows[one_face.name], s).endswith("kept as is")
+    assert not normals.fix(one_face)  # a kept mesh is not flipped in bulk
+    normals.check_again(one_face)
+    assert normals.check(one_face).wrong == wrong_before
+    assert rules.keep_as_is(rows[one_face.name], s)
+    one_face.data.polygons[0].flip()  # the mesh changed: checked again
+    one_face.data.update()
+    assert not normals.check(one_face).kept and ev(one_face).status == cv.ERROR
+    one_face.data.polygons[0].flip()  # back as kept: the fingerprint matches again
+    one_face.data.update()
+    assert normals.check(one_face).kept
+    normals.check_again(one_face)
 
     # Fix: the wrong faces turn; the instance shares the mesh and is fixed with it.
     state.stage = 'SCALE'

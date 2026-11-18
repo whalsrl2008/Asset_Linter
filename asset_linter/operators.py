@@ -8,7 +8,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import bake, front, guid, i18n, inventory, isolate, navigation, origin, rules, scale, scanner, steps
+from . import bake, front, guid, i18n, inventory, isolate, navigation, normals, origin, rules, scale, scanner, steps
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
@@ -190,8 +190,9 @@ class ASSETLINTER_OT_origin_auto(Operator):
 class ASSETLINTER_OT_keep_as_is(Operator):
     bl_idname = "asset_linter.keep_as_is"
     bl_label = "Keep As Is"
-    bl_description = ("Already right: accept this origin where it is now, without moving anything "
-                      "(it counts as set by hand)")
+    bl_description = ("Already right: accept this row as it is, without changing the model "
+                      "(an origin counts as set by hand, normals pass until the mesh changes, "
+                      "a front no longer matters)")
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -208,6 +209,27 @@ class ASSETLINTER_OT_keep_as_is(Operator):
             rescan_keeping_stage(context, state)
         guid.auto_assign(state, rules.stage_counts(state, s))
         _report(self, {'INFO'}, "Kept as is")
+        return {'FINISHED'}
+
+
+class ASSETLINTER_OT_normals_check_again(Operator):
+    bl_idname = "asset_linter.normals_check_again"
+    bl_label = "Check Again"
+    bl_description = "Forget Keep As Is and check the faces again"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        state = context.scene.asset_linter
+        return 0 <= state.active_index < len(state.items) and state.items[state.active_index].kind == 'NORMALS'
+
+    def execute(self, context):
+        state = context.scene.asset_linter
+        obj = state.items[state.active_index].target
+        if obj is None:
+            return {'CANCELLED'}
+        normals.check_again(obj)
+        rescan_keeping_stage(context, state)
         return {'FINISHED'}
 
 
@@ -446,7 +468,7 @@ class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
 
 # The addon's own working marks: on objects, and on the data shared by instances.
 _INTERNAL_OBJECT_KEYS = (origin.MOUNT_KEY,)
-_INTERNAL_DATA_KEYS = (front.FRONT_KEY, origin.MANUAL_KEY)
+_INTERNAL_DATA_KEYS = (front.FRONT_KEY, origin.MANUAL_KEY, normals.KEPT_KEY)
 IFC_PREFIX = "ifc_"
 
 
@@ -535,6 +557,7 @@ classes = (
     ASSETLINTER_OT_set_front,
     ASSETLINTER_OT_origin_auto,
     ASSETLINTER_OT_keep_as_is,
+    ASSETLINTER_OT_normals_check_again,
     ASSETLINTER_OT_scale_split,
     ASSETLINTER_OT_scale_reset,
     ASSETLINTER_OT_preset_save,

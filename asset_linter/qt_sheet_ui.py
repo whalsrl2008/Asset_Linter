@@ -868,7 +868,7 @@ class SheetWindow(QtWidgets.QWidget):
             self._apply(rows)
 
     def keep_selected(self):
-        """The selected rows were already right (Origin step): accept them without changes."""
+        """The selected rows were already right: accept them as they are (origins, normals, fronts)."""
         scene = bpy.context.scene
         state, s = scene.asset_linter, scene.asset_linter_conv
         rows = [self._row_at(i) for i in self.table.selectionModel().selectedRows()]

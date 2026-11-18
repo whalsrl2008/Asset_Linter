@@ -102,6 +102,7 @@ class Normals(Step):
     fix_undo = "Flip Normals"
     fix_note = "Faces flipped"
     expected_text = "faces point the way the mesh is seen from"
+    keeps = True
 
     def evaluate(self, item, s):
         result = normals.check(item.target)
@@ -121,11 +122,23 @@ class Normals(Step):
     def info(self, item, s):
         result = normals.check(item.target)
         shape = "Closed" if result.closed else "Open"
+        if result.kept:
+            return f"{shape} · kept as is"
         facing = f"{result.expected} (guessed)" if result.guessed else result.expected
         return f"{shape} · {facing}" if result.closed else f"{shape} · faces agree with their neighbours"
 
     def ok_text(self, item, s):
+        result = normals.check(item.target)
+        if result is not None and result.kept:
+            return "Kept as is: the normals pass until the mesh changes"
         return "Every face facing the right way"
+
+    def can_keep(self, item, s):
+        result = normals.check(item.target)
+        return result is not None and bool(result.wrong)
+
+    def keep(self, item, s):
+        normals.keep(item.target)
 
 
 class Origin(Step):
@@ -175,11 +188,12 @@ class Front(Step):
     fix_tip = "Turn the mesh so that side faces the front axis; nothing moves on screen"
     fix_undo = "Set Front"
     fix_note = "Front turned"
+    keeps = True
 
     def evaluate(self, item, s):
         obj = item.target
         result = front.check(obj, s)
-        if result.state == front.OK:
+        if result.state in (front.OK, front.KEPT):
             return Evaluation(cv.OK, [], "")
         if result.state == front.STALE:
             return Evaluation(cv.WARNING, [(cv.WARNING, f"Front was set facing {result.stored}, "
@@ -197,11 +211,21 @@ class Front(Step):
         return True
 
     def info(self, item, s):
+        if front.check(item.target, s).state == front.KEPT:
+            return "Front doesn't matter"
         face = front.current_face(item.target, s)
         return f"Front {face}" if face else "Front not set"
 
     def ok_text(self, item, s):
+        if front.check(item.target, s).state == front.KEPT:
+            return "Front doesn't matter: kept as is"
         return f"Front faces {s.front_axis}"
+
+    def can_keep(self, item, s):
+        return front.check(item.target, s).state in (front.UNSET, front.STALE)
+
+    def keep(self, item, s):
+        front.keep(item.target)
 
     def expected(self, item, s):
         return f"front faces {s.front_axis}"
@@ -325,14 +349,16 @@ class Stage(NamedTuple):
 STAGES = {
     'SCALE': Stage("Fixed the geometry of",
                    "Apply each object's scale to its data and flip faces facing the wrong way; nothing moves on "
-                   "screen. Instances at different scales and armatures are left to you"),
+                   "screen. Instances at different scales and armatures are left to you",
+                   "Accept the selected meshes' normals as they are; nothing turns (Check Again undoes it)"),
     'ORIGIN': Stage("Moved the origin of",
                     "Move each origin where its mount puts it. Origins set by hand are left alone; "
                     "click a point in the preview to set one",
                     "Accept the selected origins where they are now; nothing moves (Back to Auto undoes it)"),
     'HIERARCHY': Stage("Grouped", ""),
     'FRONT': Stage("Turned", "Only fixes that need no pick: a front set for another axis, or a wall object's side "
-                             "away from the wall. Pick the others in the preview"),
+                             "away from the wall. Pick the others in the preview",
+                   "The selected models' front doesn't matter: leave them as they are (picking a side sets it)"),
 }
 NAMING_STAGE = Stage("Renamed", "")
 

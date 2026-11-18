@@ -43,7 +43,7 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
    | **6 Materials** | 머티리얼·텍스처 이름 | 머티리얼, 텍스처 |
    | **7 Export** | USDZ로 내보내기 전 **Flatten** 여부 | 머티리얼 |
 
-   **Geometry 단계 — 노멀:** 면은 보이는 쪽을 향해야 합니다. 물체는 바깥쪽, 안에서 보는 실내 공간(방)은 안쪽입니다. 다른 오브젝트를 통째로 품은 닫힌 메시나 IfcSpace는 실내로 추정하고, 상세 패널의 **Normals**(Auto / Outward / Inward, 커스텀 프로퍼티 `normals`)로 바꿀 수 있습니다. 닫힌 메시는 기대 방향과 다른 면, 열린 메시는 이웃 면과 반대인 소수 쪽 면이 오류이고, Fix는 그 면만 뒤집습니다(인스턴스는 함께). 와이어·바운드 표시나 렌더 제외 오브젝트는 검사하지 않습니다.
+   **Geometry 단계 — 노멀:** 면은 보이는 쪽을 향해야 합니다. 물체는 바깥쪽, 안에서 보는 실내 공간(방)은 안쪽입니다. 다른 오브젝트를 통째로 품은 닫힌 메시나 IfcSpace는 실내로 추정하고, 상세 패널의 **Normals**(Auto / Outward / Inward, 커스텀 프로퍼티 `normals`)로 바꿀 수 있습니다. 닫힌 메시는 기대 방향과 다른 면, 열린 메시는 이웃 면과 반대인 소수 쪽 면이 오류이고, Fix는 그 면만 뒤집습니다(인스턴스는 함께). 와이어·바운드 표시나 렌더 제외 오브젝트는 검사하지 않습니다. 지금 노멀이 맞다면(양면 잎, 데칼 등) **Keep As Is**(현재대로 유지)로 그대로 통과시킬 수 있습니다. 메시 데이터에 노멀의 지문(`normals_kept`)이 남아 메시가 바뀌기 전까지 통과하고, 면을 고치거나 **Check Again**(다시 검사)을 누르면 다시 검사합니다. 시트의 **Keep Selected As Is**로 여러 개를 한 번에 할 수도 있습니다.
 
    **Scale 단계 (Scale Normalize):**
    - 스케일(Delta Scale 포함)이 1, 1, 1이 아닌 오브젝트는 **오류**입니다. 음수 스케일(미러)도 같습니다. 오류가 남아 있으면 Export USDZ가 막힙니다(Export Anyway로만 통과).
@@ -79,6 +79,7 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
    - 정한 축은 메시 데이터의 커스텀 프로퍼티 `front_axis`에 남습니다. 인스턴스끼리 공유하고, 나중에 Front Axis를 바꾸면 경고가 뜨고 **Fix**로 새 축에 맞게 다시 돌립니다.
    - 메시만 검사합니다. Curve·Light·Empty·Camera 같은 오브젝트는 전면이 의미가 없어 이 단계에 나오지 않습니다(Curve 등 지오메트리가 있는 오브젝트의 원점은 Origin 단계에서 계속 검사).
    - 전면이 정해지지 않은 모델은 경고입니다. 일괄 적용은 사람이 고를 필요가 없는 경우만 고칩니다: 축이 바뀐 경우, 그리고 `mount = wall`인 물체의 벽 반대쪽 면(미리보기에 파란 점선 "Suggested"로 표시).
+   - 전면이 상관없는 모델(둥근 테이블, 화분, 대칭 조명 등)은 **Keep As Is**(현재대로 유지)로 그대로 넘어갑니다. 메시는 돌리지 않고 `front_axis`에 `ANY`가 남아, Front Axis를 바꿔도 경고가 뜨지 않습니다. 나중에 면을 고르면 그 면이 전면이 됩니다. 시트의 **Keep Selected As Is**로 여러 개를 한 번에 할 수도 있습니다.
 
    **GUID 자동 부여:** 모든 단계에 오류가 하나도 없게 되면(경고는 상관없음), 스캔한 범위의 모든 오브젝트에 IFC GlobalId(22자, 예: `2gV0AbYWD1ZvEqm3b5x$Ax`)를 커스텀 프로퍼티 `ifc_guid`로 넣습니다. Scan, 일괄 적용, Export USDZ 때, 그리고 Qt 시트에서는 수정할 때마다 확인합니다.
    - 이미 `ifc_guid`가 있으면 바꾸지 않습니다(다른 시스템이 참조할 수 있으므로).
@@ -164,7 +165,7 @@ Export 단계에는 오류가 없습니다. 위 경우 모두 내보낼 수는 �
 
 내보내지는 입력: Base Color, Roughness, Metallic, Normal, Alpha, IOR, Coat Weight, Coat Roughness, Specular IOR Level, Emission Color(Emission Strength가 0보다 클 때).
 
-항목을 고르면 Shader Editor에서 문제가 된 노드를 선택해 보여 줍니다. Export 단계 아래 **Export USDZ**는 다시 스캔한 뒤 Geometry 단계나 Objects·Materials 단계(이름)에 오류가 남아 있으면 내보내지 않습니다. 파일 브라우저에서 **Export Anyway**를 켜면 그래도 내보냅니다. 파일 브라우저 오른쪽의 **Limit to**에서 **Selected Objects**·**Visible Objects**를 켜면 그 오브젝트만 내보냅니다(둘 다 켜면 둘 다 맞는 것만). 기본은 둘 다 꺼져 있어 장면의 오브젝트를 전부 내보냅니다. Blender의 USD 내보내기는 Selected만 지원해서, Visible은 내보내는 동안만 해당 오브젝트를 선택했다가 원래 선택으로 되돌립니다. 숨긴 오브젝트는 Blender에서 선택할 수 없어 Selected에도 들어가지 않습니다. **Include**의 **IFC Properties**(기본 켜짐)는 `ifc_*` 커스텀 프로퍼티(`ifc_class`·`ifc_type`·`ifc_guid`)를 USDZ의 user properties(`userProperties:ifc_class` 등)로 넣을지 정합니다. 끄면 이 키들만 빠지고 `device_id` 같은 다른 커스텀 프로퍼티는 그대로 나갑니다. 애드온 작업용 표시(`mount`, 메시 데이터의 `front_axis`·`origin_manual`)는 항상 빠집니다. 빼는 키는 내보내는 동안만 지웠다가 끝나면 되돌리므로 Blender 파일에는 그대로 남습니다.
+항목을 고르면 Shader Editor에서 문제가 된 노드를 선택해 보여 줍니다. Export 단계 아래 **Export USDZ**는 다시 스캔한 뒤 Geometry 단계나 Objects·Materials 단계(이름)에 오류가 남아 있으면 내보내지 않습니다. 파일 브라우저에서 **Export Anyway**를 켜면 그래도 내보냅니다. 파일 브라우저 오른쪽의 **Limit to**에서 **Selected Objects**·**Visible Objects**를 켜면 그 오브젝트만 내보냅니다(둘 다 켜면 둘 다 맞는 것만). 기본은 둘 다 꺼져 있어 장면의 오브젝트를 전부 내보냅니다. Blender의 USD 내보내기는 Selected만 지원해서, Visible은 내보내는 동안만 해당 오브젝트를 선택했다가 원래 선택으로 되돌립니다. 숨긴 오브젝트는 Blender에서 선택할 수 없어 Selected에도 들어가지 않습니다. **Include**의 **IFC Properties**(기본 켜짐)는 `ifc_*` 커스텀 프로퍼티(`ifc_class`·`ifc_type`·`ifc_guid`)를 USDZ의 user properties(`userProperties:ifc_class` 등)로 넣을지 정합니다. 끄면 이 키들만 빠지고 `device_id` 같은 다른 커스텀 프로퍼티는 그대로 나갑니다. 애드온 작업용 표시(`mount`, 메시 데이터의 `front_axis`·`origin_manual`·`normals_kept`)는 항상 빠집니다. 빼는 키는 내보내는 동안만 지웠다가 끝나면 되돌리므로 Blender 파일에는 그대로 남습니다.
 
 ## 언어
 

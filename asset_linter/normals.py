@@ -10,8 +10,13 @@ What can be told for sure:
 - An open mesh (a single plane, a one-sided wall) has no inside, so only faces turned against their
   neighbours count: the side with less area is the wrong one.
 The fix flips those faces; instances share the mesh, so they are fixed together.
+
+When the normals are right as they are (a guess gone wrong, two-sided foliage, a decal), Keep As Is
+accepts them: the mesh data remembers a fingerprint of its normals ("normals_kept"), and the mesh passes
+until its faces change. Check Again forgets it.
 """
 
+import zlib
 from typing import NamedTuple
 
 import bmesh
@@ -20,6 +25,7 @@ import numpy as np
 from mathutils import Vector
 
 KEY = "normals"
+KEPT_KEY = "normals_kept"  # on the mesh data: fingerprint of the normals accepted as they are
 OUTWARD, INWARD = "outward", "inward"
 DIRECTIONS = (OUTWARD, INWARD)
 INTERIOR_CLASSES = {"IfcSpace"}
@@ -29,8 +35,9 @@ class Result(NamedTuple):
     expected: str  # outward / inward
     guessed: bool  # True when the "normals" property is not set
     closed: bool
-    wrong: tuple  # indices of the faces facing the wrong way
+    wrong: tuple  # indices of the faces facing the wrong way (none when kept)
     faces: int
+    kept: bool = False  # accepted as they are (Keep As Is) and unchanged since
 
 
 def applies(obj):
@@ -93,8 +100,18 @@ def _signature(mesh):
     mesh.polygons.foreach_get("normal", normals)
     coords = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
     mesh.vertices.foreach_get("co", coords)
-    return (mesh.as_pointer(), count, len(mesh.vertices), hash(normals.round(3).tobytes()),
-            hash(coords.round(4).tobytes()))
+    return (mesh.as_pointer(), count, len(mesh.vertices), _crc(normals.round(3)), _crc(coords.round(4)))
+
+
+def _crc(values):
+    """Stable across sessions (unlike hash()), so it can be saved in the file; -0.0 counts as 0.0."""
+    return f"{zlib.crc32((values + 0.0).tobytes()):08x}"
+
+
+def _fingerprint(mesh):
+    """The faces, their winding and the vertices, as saved by Keep As Is."""
+    _, count, verts, normals, coords = _signature(mesh)
+    return f"{count}:{verts}:{normals}:{coords}"
 
 
 def _analyze(mesh):
@@ -135,7 +152,26 @@ def check(obj):
         flipped_area = sum(areas[i] for i in against)
         rest_area = sum(areas) - flipped_area
         wrong = against if flipped_area <= rest_area else tuple(i for i in range(faces) if i not in against_set)
+    if wrong and is_kept(obj):
+        return Result(direction, guessed, closed, (), faces, True)
     return Result(direction, guessed, closed, tuple(wrong), faces)
+
+
+def is_kept(obj):
+    """True when the normals were accepted as they are and the mesh has not changed since."""
+    stored = obj.data.get(KEPT_KEY) if obj.data is not None else None
+    return bool(stored) and str(stored) == _fingerprint(obj.data)
+
+
+def keep(obj):
+    """Accept the normals as they are now: nothing turns. The mesh is shared, so instances pass too."""
+    obj.data[KEPT_KEY] = _fingerprint(obj.data)
+
+
+def check_again(obj):
+    """Forget Keep As Is: the faces are checked again."""
+    if obj.data is not None and KEPT_KEY in obj.data:
+        del obj.data[KEPT_KEY]
 
 
 def fix(obj):
@@ -143,6 +179,7 @@ def fix(obj):
     result = check(obj)
     if result is None or not result.wrong:
         return False
+    check_again(obj)
     mesh = obj.data
     bm = bmesh.new()
     bm.from_mesh(mesh)

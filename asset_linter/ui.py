@@ -1,7 +1,7 @@
 import bpy
 from bpy.types import Panel, UIList
 
-from . import front, i18n, naming, navigation, origin, qt_sheet, rules
+from . import front, i18n, naming, navigation, normals, origin, qt_sheet, rules
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 # Regions wider than this (in pixels) get the extra Info column.
@@ -91,6 +91,17 @@ def _front_rows(layout, item, target, s):
     for face in front.FACES:
         row.operator("asset_linter.set_front", text=face, depress=face == current).face = face
     layout.label(text="Or click its front face in the sheet window's preview", icon='INFO')
+    if front.check(target, s).state == front.KEPT:
+        layout.label(text="Front doesn't matter: pick a side above to set one", icon='CHECKMARK')
+    elif rules.can_keep(item, s):
+        layout.operator("asset_linter.keep_as_is", icon='CHECKMARK')
+
+
+def _normals_rows(layout, item, target, s):
+    if normals.is_kept(target):
+        layout.operator("asset_linter.normals_check_again", icon='LOOP_BACK')
+    elif rules.can_keep(item, s):
+        layout.operator("asset_linter.keep_as_is", icon='CHECKMARK')
 
 
 def _scale_rows(layout, item, target, s):
@@ -108,7 +119,7 @@ def _origin_rows(layout, item, target, s):
 
 
 # The steps' own buttons, below the "Expected" line.
-_STEP_ROWS = {'FRONT': _front_rows, 'SCALE': _scale_rows, 'ORIGIN': _origin_rows}
+_STEP_ROWS = {'FRONT': _front_rows, 'SCALE': _scale_rows, 'ORIGIN': _origin_rows, 'NORMALS': _normals_rows}
 
 
 def _details(layout, state, s):
