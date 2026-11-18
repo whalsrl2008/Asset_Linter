@@ -261,11 +261,16 @@ def _scan(context, state):
     users = {material.name: ", ".join(o.name for o in objects
                                       if any(slot.material == material for slot in o.material_slots))
              for material in materials}
+    from . import naming, similar  # they read the shader through this module
+    prints = {}
+    s = context.scene.asset_linter_conv
     for material in materials:
         item = state.items.add()
         item.kind = 'MATERIAL'
         item.mat = material
         item.used_in = users[material.name]
+        alike = similar.alike(material, prints, prefer=lambda m: naming.material_follows(m, s))
+        item.similar = alike[0][0].name if alike else ""
     for texture in textures:
         item = state.items.add()
         item.kind = 'TEXTURE'

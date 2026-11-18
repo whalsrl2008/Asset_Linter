@@ -1566,10 +1566,74 @@ def test_normals():
     bm.free()
 
 
+def test_alike_materials():
+    """A material alike enough to an existing one can be swapped for it instead of named."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+    from asset_linter import similar
+
+    def material(name, color, roughness=0.5, image=None):
+        mat = bpy.data.materials.new(name)
+        if bpy.app.version < (5, 0, 0):
+            mat.use_nodes = True
+        bsdf = next(n for n in mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+        bsdf.inputs["Base Color"].default_value = color
+        bsdf.inputs["Roughness"].default_value = roughness
+        if image is not None:
+            node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+            node.image = image
+            mat.node_tree.links.new(node.outputs["Color"], bsdf.inputs["Base Color"])
+        return mat
+
+    def mesh_object(name, mat):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        mesh.materials.append(mat)
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        return obj
+
+    keep = material("M_Met_Painted_Yel_01_Prm", (0.9, 0.75, 0.05, 1))
+    near = material("yellow paint", (0.9, 0.76, 0.05, 1), roughness=0.52)  # a near copy
+    rough = material("yellow rough", (0.9, 0.75, 0.05, 1), roughness=0.9)  # visibly rougher
+    red = material("red paint", (0.8, 0.05, 0.05, 1))
+    image = bpy.data.images.new("T_Wood", 4, 4)
+    textured = material("wood", (1, 1, 1, 1), image=image)
+    textured_copy = material("wood copy", (1, 1, 1, 1), image=image)
+    other_image = material("wood other", (1, 1, 1, 1), image=bpy.data.images.new("T_Oak", 4, 4))
+    chair = mesh_object("SM_FUR_Chair01", near)
+    twin = bpy.data.objects.new("SM_FUR_Chair01.001", chair.data)  # an instance shares the slots
+    scene.collection.objects.link(twin)
+    for name, mat in (("SM_FUR_A01", keep), ("SM_FUR_B01", rough), ("SM_FUR_C01", red),
+                      ("SM_FUR_D01", textured), ("SM_FUR_E01", textured_copy), ("SM_FUR_F01", other_image)):
+        mesh_object(name, mat)
+
+    prefer = lambda m: naming.material_follows(m, s)  # noqa: E731
+    assert [m for m, _ in similar.alike(near, prefer=prefer)] == [keep]
+    assert similar.alike(rough) == [] and similar.alike(red) == []
+    assert [m for m, _ in similar.alike(textured)] == [textured_copy]  # same image, same values
+    assert similar.alike(other_image) == []  # another texture
+    assert naming.material_follows(keep, s) and not naming.material_follows(near, s)
+
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    rows = {i.mat.name: i for i in state.items if i.kind == 'MATERIAL'}
+    assert rows["yellow paint"].similar == keep.name and rows[keep.name].similar == "yellow paint"
+    assert rows["red paint"].similar == "" and "alike " + keep.name in rules.info_text(rows["yellow paint"])
+
+    # Use Instead: both instances get the kept material, and the near copy is gone.
+    state.active_index = list(state.items).index(rows["yellow paint"])
+    assert bpy.ops.asset_linter.use_material(target=keep.name) == {'FINISHED'}
+    assert chair.material_slots[0].material == keep and twin.material_slots[0].material == keep
+    assert bpy.data.materials.get("yellow paint") is None
+    assert "yellow paint" not in {i.mat.name for i in state.items if i.kind == 'MATERIAL'}
+
+
 asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
-             test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights, test_i18n, test_normals):
+             test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights, test_i18n, test_normals,
+             test_alike_materials):
     try:
         test()
         print(f"PASS {test.__name__}")

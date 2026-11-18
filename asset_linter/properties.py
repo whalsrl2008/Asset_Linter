@@ -174,6 +174,8 @@ class ASSETLINTER_Item(PropertyGroup):
     role: EnumProperty(name="Usage", items=ROLE_ITEMS, default='NONE',
                        description="What the texture is used for; decides the required suffix")
     used_in: StringProperty()
+    # Materials: the material it is so alike that it could be used instead ("" when none).
+    similar: StringProperty()
     # Objects: how many scanned objects share this object's data (Alt+D duplicates), and the shared data's key.
     instances: IntProperty(default=1)
     instance_key: StringProperty()

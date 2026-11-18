@@ -138,6 +138,12 @@ KO = {
     "Scale 1, 1, 1": "스케일 1, 1, 1", "Grouped": "묶임", "Not on a floor plane": "바닥 위에 없음",
     "Wall, not grouped into a space": "벽 (공간에 묶지 않음)",
     # Name builder
+    "Alike Materials": "비슷한 머티리얼", "Use Instead": "대신 사용",
+    "Same shader setup and textures, values within a glance: no need for one more material":
+        "셰이더 구성과 텍스처가 같고 값 차이도 눈에 띄지 않음: 머티리얼을 하나 더 만들 필요 없음",
+    "Put this alike material on every object using the selected one, instead of keeping a near copy "
+    "(the copy is removed once nothing uses it)":
+        "선택한 머티리얼을 쓰는 모든 오브젝트에 이 비슷한 머티리얼을 대신 씌움 (아무도 안 쓰게 된 사본은 삭제)",
     "Name Builder": "이름 만들기", "Kind": "구분", "Shared": "공용 (Shared)", "Unique": "전용 (Unique)",
     "Material Name": "표면 상태", "Color": "색", "Category": "분류", "Asset Name": "에셋 이름", "Part": "부위",
     "Variant": "번호", "Property": "속성", "Rename the material to the name above": "위 이름으로 머티리얼 이름 바꾸기",
@@ -346,6 +352,15 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
     (r"^Next: (.+)$", lambda m: f"다음: {tr(m.group(1))}"),
     (r"^(\d+) of (\d+) faces face the wrong way$", r"면 \2개 중 \1개가 잘못된 쪽을 향함"),
     (r"^Flip (\d+) faces?$", r"면 \1개 뒤집기"),
+    (r"^Alike: (.+)$", r"비슷함: \1"),
+    (r"^Alike (\S+)$", r"비슷함 \1"),
+    (r"^(.+) · alike (\S+)$", r"\1 · 비슷함 \2"),
+    (r"^(\d+) object\(s\) use (.+) instead of (.+)$", r"오브젝트 \1개가 \3 대신 \2 사용"),
+    (r"^Put (.+) on the (\d+) object\(s\) using (.+); (.+) is removed once nothing uses it$",
+     r"\3을(를) 쓰는 오브젝트 \2개에 \1을(를) 씌움. 아무도 안 쓰게 된 \4은(는) 삭제"),
+    (r"^(.+)\n(same values|nearly the same values) · (\d+) objects( · name to fix)?$",
+     lambda m: f"{m.group(1)}\n{'값 같음' if m.group(2) == 'same values' else '값 거의 같음'} · 오브젝트 {m.group(3)}개"
+               + (" · 이름 고쳐야 함" if m.group(4) else "")),
     (r"^Fixed the geometry of (\d+) (item|object)\(s\)$", r"지오메트리 고침: \1개"),
     (r"^Normals: (.+)$", lambda m: f"노멀: {tr(m.group(1).title()) if m.group(1) != 'auto' else '자동'}"),
     (r"^(outward|inward)( \(guessed\))?$", lambda m: ("바깥쪽" if m.group(1) == "outward" else "안쪽")

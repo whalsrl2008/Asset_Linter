@@ -143,6 +143,10 @@ def _details(layout, state, s):
             col.label(text=f"Instances: {item.instances} objects share {target.data.name}")
     elif item.kind in {'MATERIAL', 'FLATTEN'}:
         col.label(text=f"Used by: {item.used_in or '-'}")
+        if item.kind == 'MATERIAL' and item.similar and bpy.data.materials.get(item.similar):
+            row = col.row(align=True)
+            row.label(text=f"Alike: {item.similar}", icon='MATERIAL')
+            row.operator("asset_linter.use_material", text="Use Instead").target = item.similar
     elif item.kind == 'TEXTURE':
         col.prop(item, "role")
         col.label(text=f"Used in: {item.used_in}")

@@ -838,8 +838,22 @@ def evaluate(item, s, with_suggestion=True):
     return cv.Evaluation(cv.status_of(issues), issues, suggestion)
 
 
+def material_follows(material, s):
+    """True when the material's name has no issues: the one to keep among materials that are alike."""
+    if s.material_structure:
+        rule = cv.Rule(matconv.MATERIAL_PREFIX, "", 'ANY', s.material_pattern)
+    else:
+        rule = cv.Rule(s.prefix_material, "", s.material_case, s.material_pattern)
+    issues = cv.check(material.name, rule, general(s))
+    if s.material_structure:
+        issues += material_issues(material, s)
+    return not issues
+
+
 def info(item):
     """The Info column of a name row."""
+    if item.kind == 'MATERIAL' and item.similar:
+        return f"{item.used_in} · alike {item.similar}" if item.used_in else f"Alike {item.similar}"
     target = item.target
     if item.kind == 'OBJECT':
         kind = "Skinned Mesh" if is_skinned(target) else target.type.title()

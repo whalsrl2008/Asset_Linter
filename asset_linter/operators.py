@@ -8,7 +8,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import bake, front, guid, i18n, inventory, isolate, navigation, normals, origin, rules, scale, scanner, steps
+from . import bake, front, guid, i18n, inventory, isolate, navigation, normals, origin, rules, scale, scanner, similar, steps
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
@@ -209,6 +209,32 @@ class ASSETLINTER_OT_keep_as_is(Operator):
             rescan_keeping_stage(context, state)
         guid.auto_assign(state, rules.stage_counts(state, s))
         _report(self, {'INFO'}, "Kept as is")
+        return {'FINISHED'}
+
+
+class ASSETLINTER_OT_use_material(Operator):
+    bl_idname = "asset_linter.use_material"
+    bl_label = "Use Instead"
+    bl_description = ("Put this alike material on every object using the selected one, instead of keeping a "
+                      "near copy (the copy is removed once nothing uses it)")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    target: StringProperty(options={'HIDDEN'})
+
+    @classmethod
+    def poll(cls, context):
+        state = context.scene.asset_linter
+        return 0 <= state.active_index < len(state.items) and state.items[state.active_index].kind == 'MATERIAL'
+
+    def execute(self, context):
+        state = context.scene.asset_linter
+        material, target = state.items[state.active_index].target, bpy.data.materials.get(self.target)
+        if material is None or target is None or material == target:
+            return {'CANCELLED'}
+        old = material.name
+        changed = similar.reuse(material, target)
+        rescan_keeping_stage(context, state)
+        _report(self, {'INFO'}, f"{changed} object(s) use {target.name} instead of {old}")
         return {'FINISHED'}
 
 
@@ -558,6 +584,7 @@ classes = (
     ASSETLINTER_OT_origin_auto,
     ASSETLINTER_OT_keep_as_is,
     ASSETLINTER_OT_normals_check_again,
+    ASSETLINTER_OT_use_material,
     ASSETLINTER_OT_scale_split,
     ASSETLINTER_OT_scale_reset,
     ASSETLINTER_OT_preset_save,

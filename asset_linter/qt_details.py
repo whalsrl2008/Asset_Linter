@@ -4,7 +4,7 @@ import bpy
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import flatten, front, i18n, matconv, naming, navigation, normals, operators, origin, rules, scale, scanner, steps
+from . import flatten, front, i18n, matconv, naming, navigation, normals, operators, origin, rules, scale, scanner, similar, steps
 from .properties import OBJECT_KINDS, ROLE_ITEMS
 
 KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader (export check)",
@@ -165,6 +165,8 @@ class DetailsPanel(QtWidgets.QScrollArea):
         self._layout.setSpacing(8)
         self._header(item, evaluation)
         self._naming(item, target, evaluation, s)
+        if item.kind == 'MATERIAL':
+            self._alike_materials(target, s)
         if item.kind == 'MATERIAL' and s.material_structure:
             self._material_builder(target, s)
         if item.kind == 'FLATTEN':
@@ -253,6 +255,41 @@ class DetailsPanel(QtWidgets.QScrollArea):
             form.addRow("Issues", self._value(rules.ok_text(item, s)))
 
     # MARK: material name builder
+
+    def _alike_materials(self, material, s):
+        """Materials alike enough to stand in for this one: use one instead of naming a near copy."""
+        alike = similar.alike(material, prefer=lambda m: naming.material_follows(m, s))
+        if not alike:
+            return
+        form = self._section("Alike Materials")
+        count = len(similar.users(material))
+        for other, diff in alike[:5]:
+            row = QtWidgets.QHBoxLayout()
+            how = "same values" if diff < 1e-6 else "nearly the same values"
+            follows = "" if naming.material_follows(other, s) else " · name to fix"
+            row.addWidget(self._value(f"{other.name}\n{how} · {len(similar.users(other))} objects{follows}"), 1)
+            use = QtWidgets.QPushButton("Use Instead")
+            use.setToolTip(f"Put {other.name} on the {count} object(s) using {material.name}; "
+                           f"{material.name} is removed once nothing uses it")
+            use.clicked.connect(lambda _checked=False, name=other.name: self._reuse_material(name))
+            row.addWidget(use)
+            form.addRow(row)
+        hint = self._value("Same shader setup and textures, values within a glance: "
+                           "no need for one more material")
+        hint.setObjectName("hint")
+        form.addRow(hint)
+
+    def _reuse_material(self, name):
+        material, target = self._target(), bpy.data.materials.get(name)
+        if material is None or target is None:
+            return
+        old = material.name
+        state = bpy.context.scene.asset_linter
+        with bpy.context.temp_override(**self.override()):
+            changed = similar.reuse(material, target)
+            operators.rescan_keeping_stage(bpy.context, state)
+            bpy.ops.ed.undo_push(message="Asset Linter: Use Material Instead")
+        self.on_change(f"{changed} object(s) use {name} instead of {old}")
 
     def _material_builder(self, material, s):
         """Pick the parts of a material name from lists instead of remembering every code."""
