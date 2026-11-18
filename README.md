@@ -8,8 +8,8 @@
 
 | 플랫폼 | 패키지 | 비고 |
 |---|---|---|
-| Windows (x64) | `dist/asset_linter-0.4.4-windows_x64.zip` | Windows 11 + Blender 5.2 / 5.1 / 5.0에서 확인 |
-| macOS (Apple Silicon) | `dist/asset_linter-0.4.4-macos_arm64.zip` | macOS 14 이상, Blender 5.2 / 5.1에서 확인 |
+| Windows (x64) | `dist/asset_linter-0.4.5-windows_x64.zip` | Windows 11 + Blender 5.2 / 5.1 / 5.0에서 확인 |
+| macOS (Apple Silicon) | `dist/asset_linter-0.4.5-macos_arm64.zip` | macOS 14 이상, Blender 5.2 / 5.1에서 확인 |
 
 패키지 다시 만들기 (`asset_linter/wheels`의 wheel을 플랫폼별로 나눠 담음):
 
