@@ -683,7 +683,7 @@ class SheetWindow(QtWidgets.QWidget):
         self.refresh(f"Origin of {obj.data.name}: {origin.point_name(key)} (set by hand)")
 
     def _set_front(self, name, face):
-        """A click on a side of the box in the preview: that side becomes the front."""
+        """A click on a face of the box in the preview: that face becomes the front."""
         obj = bpy.data.objects.get(name)
         if obj is None:
             return

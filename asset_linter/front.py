@@ -1,9 +1,11 @@
 """Front of a model: which side of its bounding box faces the convention's front axis.
 
-The front cannot be told from the shape, so a person picks it: one of the four side faces of the
-local bounding box. The mesh is then turned about its origin (in 90° steps around Z) until that face
-points along the front axis, and the object is turned back the same amount, so nothing moves on
-screen; only the local axes change. The axis the front was set against is kept on the data
+The front cannot be told from the shape, so a person picks it: one of the six faces of the local
+bounding box. The mesh is then turned about its origin in 90° steps until that face points along the
+front axis (around Z for a side face; the top or bottom face tips the mesh over, for a model built
+lying down), and the object is turned back the same amount, so nothing moves on screen; only the
+local axes change. A tip keeps the origin on the same snap point of the box (bottom center stays
+bottom center), so the origin rule still holds. The axis the front was set against is kept on the data
 ("front_axis"), shared by every instance, so changing the convention later is a fix, not a redo.
 Only meshes have a front: curves, lights, empties and the like are not checked.
 """
@@ -24,8 +26,8 @@ AXIS_ITEMS = [
     ('+X', "+X", "Front faces +X"),
 ]
 AXES = tuple(key for key, *_ in AXIS_ITEMS)
-# Side faces of the local box, by the axis they face.
-FACES = {"+X": (0, 1), "-X": (0, -1), "+Y": (1, 1), "-Y": (1, -1)}
+# Faces of the local box, by the axis they face. The front axis itself is always level (AXIS_ITEMS).
+FACES = {"+X": (0, 1), "-X": (0, -1), "+Y": (1, 1), "-Y": (1, -1), "+Z": (2, 1), "-Z": (2, -1)}
 
 OK, UNSET, STALE = "OK", "UNSET", "STALE"
 
@@ -43,7 +45,7 @@ def direction(face):
 
 
 def face_name(axis, side):
-    return f"{'+' if side > 0 else '-'}{'XY'[axis]}"
+    return f"{'+' if side > 0 else '-'}{'XYZ'[axis]}"
 
 
 def applies(obj, s):
@@ -59,10 +61,14 @@ def check(obj, s):
 
 
 def rotation(face, s):
-    """Rotation around Z that turns the local face toward the front axis (a multiple of 90°)."""
+    """Rotation that turns the local face toward the front axis: a quarter or half turn around Z for
+    a side face, a quarter turn around a level axis for the top or bottom face."""
     a, b = direction(face), direction(s.front_axis)
-    angle = math.atan2(a.x * b.y - a.y * b.x, a.dot(b))
-    return Matrix.Rotation(round(angle / (math.pi / 2)) * (math.pi / 2), 4, 'Z')
+    if a.dot(b) < -0.5:
+        turn = Matrix.Rotation(math.pi, 4, 'Z')  # opposite; the front axis is level, so around Z
+    else:
+        turn = a.rotation_difference(b).to_matrix().to_4x4()
+    return Matrix([[round(v) for v in row] for row in turn])  # exact quarter turns, no float noise
 
 
 def set_front(obj, face, s):
@@ -70,6 +76,9 @@ def set_front(obj, face, s):
     data = obj.data
     turn = rotation(face, s)
     if turn != Matrix.Identity(4):
+        low, high = origin.box(obj)
+        tips = turn[2][2] != 1  # the up axis changes: another face of the box is the bottom now
+        key = origin.point_at(low, high, Vector()) if tips else None
         data.transform(turn)
         if isinstance(data, bpy.types.Mesh):
             data.update()
@@ -78,6 +87,12 @@ def set_front(obj, face, s):
             user.matrix_basis = user.matrix_basis @ back
             for child in user.children:
                 child.matrix_parent_inverse = turn @ child.matrix_parent_inverse
+        if key is not None:
+            # The box after the turn, from the old one: bound_box waits for a depsgraph update.
+            corners = [turn @ origin.point(low, high, (i, j, k)) for i in (0, 2) for j in (0, 2) for k in (0, 2)]
+            new_low = Vector(tuple(min(c[a] for c in corners) for a in range(3)))
+            new_high = Vector(tuple(max(c[a] for c in corners) for a in range(3)))
+            origin.move(obj, origin.point(new_low, new_high, key))
     data[FRONT_KEY] = s.front_axis
     origin.clear_cache()
 

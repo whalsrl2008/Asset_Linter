@@ -158,7 +158,7 @@ class PreviewWidget(QtWidgets.QWidget):
         self._press = None  # where the left button went down, to tell a click from an orbit
         self._mvp = None  # projection @ view of the last draw, to put the box on the image
         # Picking: the model, the conventions, what a click calls with (object name, face or snap point key)
-        # and what is picked ('FRONT': a side face, 'ORIGIN': a snap point).
+        # and what is picked ('FRONT': a face of the box, 'ORIGIN': a snap point).
         self.pick_object = ""
         self.pick_settings = None
         self.on_pick = None
@@ -329,7 +329,7 @@ class PreviewWidget(QtWidgets.QWidget):
         return QtCore.QPointF((clip.x / clip.w + 1) / 2 * self.width(), (1 - clip.y / clip.w) / 2 * self.height())
 
     def _box_screen(self, obj):
-        """(box corners on screen, None when behind the camera; [(face, polygon)] of the side faces
+        """(box corners on screen, None when behind the camera; [(face, polygon)] of the box faces
         turned to the camera, which never overlap on a box)."""
         low, high = origin.box(obj)
         world = obj.matrix_world
@@ -339,13 +339,13 @@ class PreviewWidget(QtWidgets.QWidget):
         normal_matrix = world.to_3x3().inverted_safe().transposed()
         faces = []
         for face, (axis, side) in front.FACES.items():
-            other = 1 - axis
+            u, v = (a for a in range(3) if a != axis)
             quad = []
-            for a, z in ((0, 0), (1, 0), (1, 1), (0, 1)):
+            for i, j in ((0, 0), (1, 0), (1, 1), (0, 1)):
                 local = Vector()
                 local[axis] = low[axis] if side < 0 else high[axis]
-                local[other] = (low, high)[a][other]
-                local.z = (low, high)[z].z
+                local[u] = (low, high)[i][u]
+                local[v] = (low, high)[j][v]
                 quad.append(world @ local)
             center = sum(quad, Vector()) / 4
             if (normal_matrix @ front.direction(face)).dot(eye - center) <= 0:

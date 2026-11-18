@@ -197,7 +197,7 @@ def current_point(obj):
 
 # MARK: moving the origin
 
-def _move(obj, target):
+def move(obj, target):
     """Move the origin to the local target without moving the geometry, children or other instances."""
     data = obj.data
     data.transform(Matrix.Translation(-target))
@@ -213,13 +213,13 @@ def _move(obj, target):
 
 def fix(obj, result):
     """Move the origin where the rule puts it."""
-    _move(obj, result.target)
+    move(obj, result.target)
 
 
 def set_point(obj, key):
     """Put the origin on a snap point by hand; the rule no longer checks it."""
     low, high = box(obj)
-    _move(obj, point(low, high, key))
+    move(obj, point(low, high, key))
     obj.data[MANUAL_KEY] = True
     _cache.clear()
 

@@ -966,6 +966,19 @@ def test_front():
     unchanged((switch,), before)
     assert front.check(switch, s).state == front.OK and origin.check(switch, s).ok
 
+    # Picking +Z (a model built lying down): the mesh tips over, nothing moves on screen and the
+    # origin stays at the bottom center of the new box.
+    before = {o.name: world_points(o) for o in (chair, twin, cushion)}
+    marker = max(range(8), key=lambda i: chair.data.vertices[i].co.z)  # a vertex on the top
+    front.set_front(chair, "+Z", s)
+    unchanged((chair, twin, cushion), before)
+    low, high = origin.box(chair)
+    assert abs(chair.data.vertices[marker].co.y - low.y) < 1e-6  # the top now lies at -Y
+    assert abs(low.z) < 1e-6 and abs(low.y + high.y) < 1e-6 and abs(low.x + high.x) < 1e-6, (low, high)
+    assert front.check(chair, s).state == front.OK and front.check(twin, s).state == front.OK
+    assert origin.check(chair, s).ok and origin.check(chair, s).mount == "floor"
+    assert all(abs(abs(v) - round(abs(v))) < 1e-6 for row in chair.matrix_basis.to_3x3() for v in row)  # 90° steps
+
 
 def place_item(state, name):
     return next(i for i in state.items if i.kind == 'PLACE' and i.obj.name == name)
