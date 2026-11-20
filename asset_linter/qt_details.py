@@ -1,10 +1,12 @@
 """Right-hand panel of the Qt sheet: edit the active item and see everything known about it."""
 
+import os
+
 import bpy
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import flatten, front, i18n, matconv, naming, navigation, normals, operators, origin, rules, scale, scanner, similar, steps
+from . import flatten, front, i18n, matconv, naming, navigation, normals, operators, origin, rules, scale, scanner, similar, steps, texfile
 from .properties import OBJECT_KINDS, ROLE_ITEMS
 
 KIND_LABELS = {'OBJECT': "Object", 'MATERIAL': "Material", 'TEXTURE': "Texture", 'FLATTEN': "Shader (export check)",
@@ -892,9 +894,30 @@ class DetailsPanel(QtWidgets.QScrollArea):
         form.addRow("Color Space", self._value(image.colorspace_settings.name))
         form.addRow("Source", self._value(image.source.title()))
         form.addRow("File", self._value(image.filepath or ""))
+        names = texfile.mismatch(image)
+        if names is not None:
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(self._value(f"{names[0]} → {names[1]}"), 1)
+            copy = QtWidgets.QPushButton("Copy File as Named")
+            copy.setToolTip("Copy the file next to it under the image's name and use the copy; the original "
+                            "stays for other .blend files (delete it yourself when nothing uses it)")
+            copy.clicked.connect(self._match_texture_file)
+            row.addWidget(copy)
+            form.addRow("File name", row)
         form.addRow("Packed", self._value("Yes" if image.packed_file else "No"))
         form.addRow("Used in", self._value(item.used_in))
         form.addRow("Users", self._value(str(image.users)))
+
+    def _match_texture_file(self):
+        image = self._target()
+        if image is None:
+            return
+        with bpy.context.temp_override(**self.override()):
+            path = texfile.match(image)
+            if path is not None:
+                bpy.ops.ed.undo_push(message="Asset Linter: Copy Texture File")
+        self.on_change(f"Texture file copied as {os.path.basename(path)}" if path else
+                       "The texture file could not be copied")
 
     # MARK: custom properties
 

@@ -142,6 +142,16 @@ KO = {
     "Use an Existing Material": "기존 머티리얼 사용", "Use an Existing Material...": "기존 머티리얼 사용...",
     "Only materials whose names follow the convention are listed": "이름이 컨벤션에 맞는 머티리얼만 보입니다",
     "No material follows the convention": "컨벤션에 맞는 머티리얼 없음",
+    "Copy File as Named": "이름대로 파일 복사", "File name": "파일명",
+    "The texture file could not be copied": "텍스처 파일을 복사할 수 없습니다",
+    "Copy the file next to it under the image's name and use the copy; the original stays for other .blend "
+    "files (delete it yourself when nothing uses it)":
+        "이미지 이름으로 같은 폴더에 파일을 복사해 그 복사본을 씁니다. 원본은 다른 .blend 파일을 위해 남겨 둡니다 "
+        "(아무도 안 쓰면 직접 지우세요)",
+    "Copy the texture's file next to it under the image's name and use the copy; the original stays for other "
+    ".blend files (delete it yourself when nothing uses it)":
+        "이미지 이름으로 같은 폴더에 텍스처 파일을 복사해 그 복사본을 씁니다. 원본은 다른 .blend 파일을 위해 "
+        "남겨 둡니다 (아무도 안 쓰면 직접 지우세요)",
     "Pick one of the file's materials whose name follows the convention and put it on every object using the "
     "selected one (the selected one is removed once nothing uses it)":
         "이름이 컨벤션에 맞는 머티리얼 중 하나를 골라, 선택한 머티리얼을 쓰는 모든 오브젝트에 씌웁니다 "
@@ -361,6 +371,7 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
     (r"^Flip (\d+) faces?$", r"면 \1개 뒤집기"),
     (r"^Alike: (.+)$", r"비슷함: \1"),
     (r"^(\d+) materials follow the convention$", r"컨벤션에 맞는 머티리얼 \1개"),
+    (r"^Texture file copied as (.+)$", r"텍스처 파일을 \1(으)로 복사함"),
     (r"^(.+)   \((\d+) objects( · alike)?\)$",
      lambda m: f"{m.group(1)}   (오브젝트 {m.group(2)}개{' · 비슷함' if m.group(3) else ''})"),
     (r"^(\d+) objects$", r"오브젝트 \1개"),

@@ -1,6 +1,7 @@
 import contextlib
 import csv
 import json
+import os
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
@@ -8,7 +9,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import bake, front, guid, i18n, inventory, isolate, navigation, normals, origin, rules, scale, scanner, similar, steps
+from . import bake, front, guid, i18n, inventory, isolate, navigation, normals, origin, rules, scale, scanner, similar, steps, texfile
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
@@ -318,6 +319,32 @@ class ASSETLINTER_OT_pick_material(Operator):
 
     def execute(self, context):
         return _use_material(self, context, self.target) if self.target else {'CANCELLED'}
+
+
+class ASSETLINTER_OT_match_texture_file(Operator):
+    bl_idname = "asset_linter.match_texture_file"
+    bl_label = "Copy File as Named"
+    bl_description = ("Copy the texture's file next to it under the image's name and use the copy; the original "
+                      "stays for other .blend files (delete it yourself when nothing uses it)")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        state = context.scene.asset_linter
+        if not 0 <= state.active_index < len(state.items):
+            return False
+        item = state.items[state.active_index]
+        return item.kind == 'TEXTURE' and item.target is not None and texfile.mismatch(item.target) is not None
+
+    def execute(self, context):
+        state, s = _state(context)
+        key = active_key(state)
+        path = texfile.match(state.items[state.active_index].target)
+        if path is None:
+            return {'CANCELLED'}
+        move_on(state, s, key)
+        _report(self, {'INFO'}, f"Texture file copied as {os.path.basename(path)}")
+        return {'FINISHED'}
 
 
 class ASSETLINTER_OT_normals_check_again(Operator):
@@ -672,6 +699,7 @@ classes = (
     ASSETLINTER_OT_normals_check_again,
     ASSETLINTER_OT_use_material,
     ASSETLINTER_OT_pick_material,
+    ASSETLINTER_OT_match_texture_file,
     ASSETLINTER_OT_scale_split,
     ASSETLINTER_OT_scale_reset,
     ASSETLINTER_OT_preset_save,

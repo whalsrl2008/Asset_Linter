@@ -7,7 +7,7 @@ never test the kind themselves for what a row checks or how it is fixed.
 import bpy
 
 from . import conventions as cv
-from . import naming, steps
+from . import naming, steps, texfile
 from .properties import INSTANCE_KINDS, STAGE_ITEMS, STAGE_KINDS
 
 STATUS_ICONS = {cv.OK: 'CHECKMARK', cv.WARNING: 'ERROR', cv.ERROR: 'CANCEL'}
@@ -26,6 +26,13 @@ def apply_fix(item, s):
     """Apply the row's suggestion: rename, move the origin, turn the front, group under the plane's space ...
     True when something changed."""
     evaluation = evaluate(item, s)
+    if item.kind == 'TEXTURE' and item.target is not None:
+        if evaluation.suggestion:
+            item.target.name = evaluation.suggestion
+        # The file follows the (new) name as a copy, where file names are checked (the material structure);
+        # the original stays for other .blend files.
+        copied = s.material_structure and texfile.match(item.target) is not None
+        return bool(evaluation.suggestion) or copied
     if not evaluation.suggestion:
         return False
     step = steps.of(item.kind)

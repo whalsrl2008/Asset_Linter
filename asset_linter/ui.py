@@ -1,7 +1,7 @@
 import bpy
 from bpy.types import Panel, UIList
 
-from . import front, i18n, naming, navigation, normals, origin, qt_sheet, rules
+from . import front, i18n, naming, navigation, normals, origin, qt_sheet, rules, texfile
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 # Regions wider than this (in pixels) get the extra Info column.
@@ -152,6 +152,8 @@ def _details(layout, state, s):
     elif item.kind == 'TEXTURE':
         col.prop(item, "role")
         col.label(text=f"Used in: {item.used_in}")
+        if texfile.mismatch(target) is not None:
+            col.operator("asset_linter.match_texture_file", icon='FILE_IMAGE')
     else:
         col.label(text=rules.info_text(item))
     col.label(text=f"Expected: {rules.expected(item, s)}", icon='INFO')

@@ -1690,11 +1690,83 @@ def test_move_on():
     assert active() == ('FRONT', order[2]), active()  # the last one: nothing left, it stays
 
 
+def test_texture_files():
+    """A texture's file can be copied under the image's name; the original is kept, nothing overwritten."""
+    import os
+    import tempfile
+    from asset_linter import texfile
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    folder = tempfile.mkdtemp()
+    os.makedirs(os.path.join(folder, "textures"))
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(folder, "scene.blend"))
+
+    def png(name, value):
+        image = bpy.data.images.new(name, 4, 4)
+        image.pixels[:] = [value] * 64
+        image.filepath_raw = os.path.join(folder, "textures", name + ".png")
+        image.file_format = 'PNG'
+        image.save()
+        bpy.data.images.remove(image)
+        return os.path.join(folder, "textures", name + ".png")
+
+    old = png("wood_diffuse", 0.5)
+    image = bpy.data.images.load(old)
+    image.filepath = bpy.path.relpath(old)
+    image.name = "T_Wood_BC.png"
+    assert texfile.mismatch(image) == ("wood_diffuse.png", "T_Wood_BC.png")
+    new = texfile.match(image)
+    assert new and os.path.isfile(new) and os.path.isfile(old)  # a copy: the original stays
+    assert image.filepath.startswith("//") and image.filepath.replace("\\", "/") == "//textures/T_Wood_BC.png"
+    assert texfile.mismatch(image) is None
+    assert tuple(image.size) == (4, 4)
+
+    # Never overwrite another file of that name; one with the same bytes is simply used.
+    other = bpy.data.images.load(png("oak_diffuse", 0.2))
+    other.name = "T_Wood_BC.001"  # numbering is not part of the file name
+    assert texfile.mismatch(other) is None and texfile.match(other) is None
+    assert other.filepath.endswith("oak_diffuse.png")
+    same = bpy.data.images.load(old, check_existing=False)
+    same.name = "T_Wood_BC.002"
+    assert texfile.match(same) == new
+    # Packed images have no file of their own.
+    packed = bpy.data.images.new("T_Packed_BC", 4, 4)
+    packed.pack()
+    assert texfile.mismatch(packed) is None
+
+    # In the sheet: the row warns about the file name, and Apply copies it.
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+    tex = bpy.data.images.load(png("maple_col", 0.7))
+    tex.name = "T_Wood_BC"
+    mat = bpy.data.materials.new("M_Wod_Maple_Brn_01_Tex")
+    node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = tex
+    bsdf = next(n for n in mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+    mat.node_tree.links.new(node.outputs["Color"], bsdf.inputs["Base Color"])
+    mesh = bpy.data.meshes.new("SM_Board")
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    mesh.materials.append(mat)
+    scene.collection.objects.link(bpy.data.objects.new("SM_Board", mesh))
+    state.scope = 'SCENE'
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    row = next(i for i in state.items if i.kind == 'TEXTURE' and i.image == tex)
+    messages = [m for _, m in rules.evaluate(row, s).issues]
+    assert any(m.startswith("File name 'maple_col.png'") for m in messages), messages
+    suggestion = rules.evaluate(row, s).suggestion  # the name is fixed first, then the file follows it
+    assert rules.apply_fix(row, s)
+    assert tex.name == (suggestion or "T_Wood_BC"), (tex.name, suggestion)
+    assert tex.filepath.replace("\\", "/").endswith("/" + texfile.wanted_name(tex)), tex.filepath
+    assert os.path.isfile(os.path.join(folder, "textures", texfile.wanted_name(tex)))
+    assert not any(m.startswith("File name") for _, m in rules.evaluate(row, s).issues)
+    assert os.path.isfile(os.path.join(folder, "textures", "maple_col.png"))
+
+
 asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
              test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights, test_i18n, test_normals,
-             test_alike_materials, test_move_on):
+             test_alike_materials, test_move_on, test_texture_files):
     try:
         test()
         print(f"PASS {test.__name__}")
