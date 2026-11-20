@@ -29,6 +29,39 @@ def set_active_index(state, index):
         navigation.suppress_focus = False
 
 
+def active_key(state):
+    """The active row's (kind, data-block), which survives rescans that renumber the rows."""
+    if not 0 <= state.active_index < len(state.items):
+        return None
+    item = state.items[state.active_index]
+    return (item.kind, item.target.as_pointer()) if item.target is not None else None
+
+
+def index_of(state, key):
+    return next((i for i, item in enumerate(state.items)
+                 if item.target is not None and (item.kind, item.target.as_pointer()) == key), None)
+
+
+def move_on(state, s, key):
+    """After the row `key` was worked on: once it has no issues left (or is gone), the next row of the step
+    that still has issues becomes active; otherwise the row stays active, wherever a rescan put it."""
+    if key is None:
+        return
+    index = index_of(state, key)
+    if index is not None and rules.evaluate(state.items[index], s, False).status != cv.OK:
+        if index != state.active_index:
+            set_active_index(state, index)
+        return
+    issues = [i for i in rules.visible_indices(state, s)
+              if i != index and rules.evaluate(state.items[i], s, False).status != cv.OK]
+    if not issues:
+        if index is not None and index != state.active_index:
+            set_active_index(state, index)
+        return
+    start = index if index is not None else state.active_index - 1  # gone: the next one slid into its place
+    state.active_index = next((i for i in issues if i > start), issues[0])  # focuses as a click would
+
+
 class ASSETLINTER_OT_scan(Operator):
     bl_idname = "asset_linter.scan"
     bl_label = "Scan"
@@ -135,9 +168,12 @@ class ASSETLINTER_OT_apply_suggestion(Operator):
         else:
             indices = rules.visible_indices(state, s)
 
+        key = active_key(state) if self.mode == 'ACTIVE' else None
         fixed = sum(rules.apply_fix(state.items[index], s) for index in indices)
         if steps.rescans(state.stage):
             rescan_keeping_stage(context, state)
+        if fixed:
+            move_on(state, s, key)
         _report(self, {'INFO'}, f"{steps.stage(state.stage).verb} {fixed} item(s)")
         guid.auto_assign(state, rules.stage_counts(state, s))
         return {'FINISHED'}
@@ -163,6 +199,7 @@ class ASSETLINTER_OT_set_front(Operator):
         if obj is None:
             return {'CANCELLED'}
         front.set_front(obj, self.face, s)
+        move_on(state, s, ('FRONT', obj.as_pointer()))
         _report(self, {'INFO'}, f"Front of {obj.name}: {self.face} now faces {s.front_axis}")
         return {'FINISHED'}
 
@@ -203,10 +240,12 @@ class ASSETLINTER_OT_keep_as_is(Operator):
     def execute(self, context):
         state, s = _state(context)
         item = state.items[state.active_index]
+        key, rescan = active_key(state), steps.of(item.kind).rescan_after_fix
         if not rules.keep_as_is(item, s):
             return {'CANCELLED'}
-        if steps.of(item.kind).rescan_after_fix:
-            rescan_keeping_stage(context, state)
+        if rescan:
+            rescan_keeping_stage(context, state)  # item is stale from here on
+        move_on(state, s, key)
         guid.auto_assign(state, rules.stage_counts(state, s))
         _report(self, {'INFO'}, "Kept as is")
         return {'FINISHED'}
@@ -231,9 +270,10 @@ class ASSETLINTER_OT_use_material(Operator):
         material, target = state.items[state.active_index].target, bpy.data.materials.get(self.target)
         if material is None or target is None or material == target:
             return {'CANCELLED'}
-        old = material.name
+        old, key = material.name, active_key(state)
         changed = similar.reuse(material, target)
         rescan_keeping_stage(context, state)
+        move_on(state, context.scene.asset_linter_conv, key)  # the near copy's row is gone
         _report(self, {'INFO'}, f"{changed} object(s) use {target.name} instead of {old}")
         return {'FINISHED'}
 
@@ -275,9 +315,11 @@ class ASSETLINTER_OT_scale_split(Operator):
         return item.kind == 'SCALE' and item.target is not None and scale.can_split(item.target)
 
     def execute(self, context):
-        state = context.scene.asset_linter
+        state, s = _state(context)
+        key = active_key(state)
         scale.split_apply(state.items[state.active_index].target)
         rescan_keeping_stage(context, state)
+        move_on(state, s, key)
         return {'FINISHED'}
 
 
@@ -296,9 +338,11 @@ class ASSETLINTER_OT_scale_reset(Operator):
         return item.kind == 'SCALE' and item.target is not None and not scale.is_unit(scale.scale_of(item.target))
 
     def execute(self, context):
-        state = context.scene.asset_linter
+        state, s = _state(context)
+        key = active_key(state)
         scale.reset(state.items[state.active_index].target)
         rescan_keeping_stage(context, state)
+        move_on(state, s, key)
         return {'FINISHED'}
 
 

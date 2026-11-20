@@ -226,14 +226,16 @@ class SheetModel(QtCore.QAbstractTableModel):
         target = bpy.context.scene.asset_linter.items[row.index].target
         if target is None:
             return False
+        window = self.parent()
+        working = window._working_on(row) if hasattr(window, "_working_on") else None
         with bpy.context.temp_override(**_override()):
             target.name = value
             bpy.ops.ed.undo_push(message="Asset Linter: Rename")
         self.refresh()
-        # Typed and entered: scan again once the cell editor has closed.
-        window = self.parent()
+        # Typed and entered: scan again once the cell editor has closed, then on to the next name to fix.
         if hasattr(window, "rescan"):
-            QtCore.QTimer.singleShot(0, lambda: window.rescan(f"Renamed to {target.name}"))
+            QtCore.QTimer.singleShot(0, lambda: (window.rescan(f"Renamed to {target.name}"),
+                                                 window._move_on(working)))
         return True
 
     # MARK: filtering and sorting
@@ -558,11 +560,13 @@ class SheetWindow(QtWidgets.QWidget):
         self.preview.request()
 
     def _on_details_change(self, note, rescan=False):
+        working = self._working_on()  # the list still shows the row as it was before the edit
         _redraw_blender()
         if rescan:
             self.rescan(note)
         else:
             self.refresh(note)
+        self._move_on(working)
         self.preview.request()
 
     def rescan(self, note=""):
@@ -675,12 +679,14 @@ class SheetWindow(QtWidgets.QWidget):
         if obj is None:
             return
         state = bpy.context.scene.asset_linter
+        working = self._working_on()
         with bpy.context.temp_override(**_override()):
             origin.set_point(obj, key)
             operators.rescan_keeping_stage(bpy.context, state)  # the floor plane below may change
             bpy.ops.ed.undo_push(message="Asset Linter: Set Origin")
         _redraw_blender()
         self.refresh(f"Origin of {obj.data.name}: {origin.point_name(key)} (set by hand)")
+        self._move_on(working)
 
     def _set_front(self, name, face):
         """A click on a face of the box in the preview: that face becomes the front."""
@@ -688,18 +694,45 @@ class SheetWindow(QtWidgets.QWidget):
         if obj is None:
             return
         s = bpy.context.scene.asset_linter_conv
+        working = self._working_on()
         with bpy.context.temp_override(**_override()):
             front.set_front(obj, face, s)
             bpy.ops.ed.undo_push(message="Asset Linter: Set Front")
         _redraw_blender()
         self.refresh(f"Front of {obj.data.name}: {face} now faces {s.front_axis}")
-        self._select_next_unset()
+        self._move_on(working)
 
-    def _select_next_unset(self):
-        """After a pick, move on to the next model whose front is still to be set."""
+    def _working_on(self, row=None):
+        """(key, place in the list) of the row edited (the active one by default) while it has issues; taken
+        before the edit, since a rescan may renumber the rows. None when it already passes: nothing moves on."""
+        if row is None:
+            state = bpy.context.scene.asset_linter
+            row = next((r for r in self.model.all_rows if r.index == state.active_index), None)
+        if row is None or row.key is None or row.status == cv.OK:
+            return None
+        return row.key, next((i for i, r in enumerate(self.model.rows) if r is row), -1)
+
+    def _move_on(self, working):
+        """Once the row worked on has no issues left (or is gone, like a material swapped for an alike one),
+        select the next row below it that still has some, wrapping around. Otherwise keep it active."""
+        if working is None:
+            return
+        key, place = working
+        state = bpy.context.scene.asset_linter
+        row = next((r for r in self.model.all_rows if r.key == key), None)
+        if row is not None and row.status != cv.OK:
+            if row.index != state.active_index:  # a rescan put it elsewhere
+                operators.set_active_index(state, row.index)
+                self.refresh()
+                self._select_active(state)
+            return
         rows = self.model.rows
-        current = self.table.currentIndex().row()
-        order = list(range(current + 1, len(rows))) + list(range(0, max(current, 0)))
+        current = next((i for i, r in enumerate(rows) if r.key == key), None)
+        if current is not None:
+            order = list(range(current + 1, len(rows))) + list(range(0, current))
+        else:  # out of the list: the next one slid into its place
+            place = min(max(place, 0), len(rows))
+            order = list(range(place, len(rows))) + list(range(0, place))
         following = next((i for i in order if rows[i].shown_status != cv.OK and not rows[i].member), None)
         if following is not None:
             self.table.selectRow(following)
@@ -872,6 +905,7 @@ class SheetWindow(QtWidgets.QWidget):
         scene = bpy.context.scene
         state, s = scene.asset_linter, scene.asset_linter_conv
         rows = [self._row_at(i) for i in self.table.selectionModel().selectedRows()]
+        working = self._working_on(rows[0]) if len(rows) == 1 else None
         with bpy.context.temp_override(**_override()):
             kept = sum(rules.keep_as_is(state.items[row.index], s) for row in rows if row.index < len(state.items))
             if kept:
@@ -880,11 +914,13 @@ class SheetWindow(QtWidgets.QWidget):
                 bpy.ops.ed.undo_push(message="Asset Linter: Keep As Is")
         _redraw_blender()
         self.refresh(f"Kept {kept} item(s) as is")
+        self._move_on(working)
 
     def _apply(self, rows):
         scene = bpy.context.scene
         state, s = scene.asset_linter, scene.asset_linter_conv
         grouping = state.stage == 'HIERARCHY'
+        working = self._working_on(rows[0]) if len(rows) == 1 else None  # one row: on to the next, like Fix
         with bpy.context.temp_override(**_override()):
             fixed = sum(rules.apply_fix(state.items[row.index], s) for row in rows)
             if fixed:
@@ -893,6 +929,7 @@ class SheetWindow(QtWidgets.QWidget):
                 bpy.ops.ed.undo_push(message="Asset Linter: " + ("Group" if grouping else "Apply Suggestions"))
         _redraw_blender()
         self.refresh(f"{steps.stage(state.stage).verb} {fixed} item(s)")
+        self._move_on(working)
 
 
 def _redraw_blender():

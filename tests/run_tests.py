@@ -1622,18 +1622,55 @@ def test_alike_materials():
     assert rows["red paint"].similar == "" and "alike " + keep.name in rules.info_text(rows["yellow paint"])
 
     # Use Instead: both instances get the kept material, and the near copy is gone.
+    state.stage = 'MATERIALS'
     state.active_index = list(state.items).index(rows["yellow paint"])
     assert bpy.ops.asset_linter.use_material(target=keep.name) == {'FINISHED'}
     assert chair.material_slots[0].material == keep and twin.material_slots[0].material == keep
     assert bpy.data.materials.get("yellow paint") is None
     assert "yellow paint" not in {i.mat.name for i in state.items if i.kind == 'MATERIAL'}
+    # Its row is gone: the next row of the step that still has issues is active.
+    moved = state.items[state.active_index]
+    assert moved.kind in {'MATERIAL', 'TEXTURE'} and rules.evaluate(moved, s, False).status != "OK"
+
+
+def test_move_on():
+    """Once the active row passes after an action on it, the next row of the step with issues becomes active."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    _legacy_names()
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+
+    for name in ("SM_A", "SM_B", "SM_C"):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(x, y, z) for x in (-0.2, 0.2) for y in (-0.1, 0.1) for z in (0, 0.5)], [],
+                         [(0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6), (0, 2, 6, 4), (1, 3, 7, 5)])
+        scene.collection.objects.link(bpy.data.objects.new(name, mesh))
+    bpy.context.view_layer.update()
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    state.stage = 'FRONT'
+
+    def active():
+        item = state.items[state.active_index]
+        return item.kind, item.obj.name
+
+    fronts = [i for i, item in enumerate(state.items) if item.kind == 'FRONT']
+    order = [state.items[i].obj.name for i in fronts]
+    state.active_index = fronts[0]
+    # Nothing to apply (a person has to pick a side): the row stays active.
+    assert bpy.ops.asset_linter.apply_suggestion(mode='ACTIVE') == {'FINISHED'} and active() == ('FRONT', order[0])
+    assert bpy.ops.asset_linter.set_front(face='+X') == {'FINISHED'}
+    assert active() == ('FRONT', order[1]), active()  # picked: on to the next model
+    assert bpy.ops.asset_linter.keep_as_is() == {'FINISHED'}
+    assert active() == ('FRONT', order[2]), active()  # kept: on to the next
+    assert bpy.ops.asset_linter.keep_as_is() == {'FINISHED'}
+    assert active() == ('FRONT', order[2]), active()  # the last one: nothing left, it stays
 
 
 asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
              test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights, test_i18n, test_normals,
-             test_alike_materials):
+             test_alike_materials, test_move_on):
     try:
         test()
         print(f"PASS {test.__name__}")
