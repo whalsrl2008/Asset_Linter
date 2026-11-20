@@ -186,3 +186,13 @@ def reuse(material, target):
     if not material.use_fake_user and not users(material):
         bpy.data.materials.remove(material)
     return len(holders)
+
+
+def following(material, s):
+    """The file's materials, other than this one, whose names follow the convention: the ones it could use
+    instead, chosen by hand. By name."""
+    from . import naming  # naming reads the shader through scanner, which this module imports
+
+    found = [m for m in bpy.data.materials
+             if m != material and not getattr(m, "is_grease_pencil", False) and naming.material_follows(m, s)]
+    return sorted(found, key=lambda m: m.name.lower())

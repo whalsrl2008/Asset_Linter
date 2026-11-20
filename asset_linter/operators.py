@@ -266,16 +266,58 @@ class ASSETLINTER_OT_use_material(Operator):
         return 0 <= state.active_index < len(state.items) and state.items[state.active_index].kind == 'MATERIAL'
 
     def execute(self, context):
+        return _use_material(self, context, self.target)
+
+
+def _use_material(operator, context, name):
+    """Put the material `name` on every object using the active row's material, which then goes away."""
+    state = context.scene.asset_linter
+    material, target = state.items[state.active_index].target, bpy.data.materials.get(name)
+    if material is None or target is None or material == target:
+        return {'CANCELLED'}
+    old, key = material.name, active_key(state)
+    changed = similar.reuse(material, target)
+    rescan_keeping_stage(context, state)
+    move_on(state, context.scene.asset_linter_conv, key)  # the replaced material's row is gone
+    _report(operator, {'INFO'}, f"{changed} object(s) use {target.name} instead of {old}")
+    return {'FINISHED'}
+
+
+_existing_items = []  # Blender needs the enum's strings kept alive while the search popup is open
+
+
+def _existing_materials(self, context):
+    state = context.scene.asset_linter
+    _existing_items.clear()
+    if 0 <= state.active_index < len(state.items) and state.items[state.active_index].kind == 'MATERIAL':
+        material = state.items[state.active_index].target
+        for other in similar.following(material, context.scene.asset_linter_conv):
+            _existing_items.append((other.name, other.name, f"{len(similar.users(other))} objects", 'MATERIAL',
+                                    len(_existing_items)))
+    return _existing_items or [("", "No material follows the convention", "")]
+
+
+class ASSETLINTER_OT_pick_material(Operator):
+    bl_idname = "asset_linter.pick_material"
+    bl_label = "Use an Existing Material"
+    bl_description = ("Pick one of the file's materials whose name follows the convention and put it on every "
+                      "object using the selected one (the selected one is removed once nothing uses it)")
+    bl_options = {'REGISTER', 'UNDO'}
+    bl_property = "target"
+
+    target: EnumProperty(name="Material", items=_existing_materials)
+
+    @classmethod
+    def poll(cls, context):
         state = context.scene.asset_linter
-        material, target = state.items[state.active_index].target, bpy.data.materials.get(self.target)
-        if material is None or target is None or material == target:
-            return {'CANCELLED'}
-        old, key = material.name, active_key(state)
-        changed = similar.reuse(material, target)
-        rescan_keeping_stage(context, state)
-        move_on(state, context.scene.asset_linter_conv, key)  # the near copy's row is gone
-        _report(self, {'INFO'}, f"{changed} object(s) use {target.name} instead of {old}")
-        return {'FINISHED'}
+        return 0 <= state.active_index < len(state.items) and state.items[state.active_index].kind == 'MATERIAL'
+
+    def invoke(self, context, event):
+        context.window_manager.invoke_search_popup(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        return _use_material(self, context, self.target) if self.target else {'CANCELLED'}
 
 
 class ASSETLINTER_OT_normals_check_again(Operator):
@@ -629,6 +671,7 @@ classes = (
     ASSETLINTER_OT_keep_as_is,
     ASSETLINTER_OT_normals_check_again,
     ASSETLINTER_OT_use_material,
+    ASSETLINTER_OT_pick_material,
     ASSETLINTER_OT_scale_split,
     ASSETLINTER_OT_scale_reset,
     ASSETLINTER_OT_preset_save,

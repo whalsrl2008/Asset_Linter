@@ -1649,6 +1649,13 @@ def test_alike_materials():
     moved = state.items[state.active_index]
     assert moved.kind in {'MATERIAL', 'TEXTURE'} and rules.evaluate(moved, s, False).status != "OK"
 
+    # Any material named by the convention can be picked by hand, alike or not; others aren't listed.
+    assert similar.following(red, s) == [keep] and similar.following(keep, s) == []
+    state.active_index = next(i for i, item in enumerate(state.items) if item.kind == 'MATERIAL' and item.mat == red)
+    assert bpy.ops.asset_linter.pick_material(target=keep.name) == {'FINISHED'}
+    assert bpy.data.objects["SM_FUR_C01"].material_slots[0].material == keep
+    assert bpy.data.materials.get("red paint") is None
+
 
 def test_move_on():
     """Once the active row passes after an action on it, the next row of the step with issues becomes active."""

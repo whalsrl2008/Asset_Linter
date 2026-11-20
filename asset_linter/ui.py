@@ -147,6 +147,8 @@ def _details(layout, state, s):
             row = col.row(align=True)
             row.label(text=f"Alike: {item.similar}", icon='MATERIAL')
             row.operator("asset_linter.use_material", text="Use Instead").target = item.similar
+        if item.kind == 'MATERIAL':
+            col.operator("asset_linter.pick_material", text="Use an Existing Material...", icon='VIEWZOOM')
     elif item.kind == 'TEXTURE':
         col.prop(item, "role")
         col.label(text=f"Used in: {item.used_in}")

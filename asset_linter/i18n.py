@@ -139,6 +139,13 @@ KO = {
     "Wall, not grouped into a space": "벽 (공간에 묶지 않음)",
     # Name builder
     "Alike Materials": "비슷한 머티리얼", "Use Instead": "대신 사용",
+    "Use an Existing Material": "기존 머티리얼 사용", "Use an Existing Material...": "기존 머티리얼 사용...",
+    "Only materials whose names follow the convention are listed": "이름이 컨벤션에 맞는 머티리얼만 보입니다",
+    "No material follows the convention": "컨벤션에 맞는 머티리얼 없음",
+    "Pick one of the file's materials whose name follows the convention and put it on every object using the "
+    "selected one (the selected one is removed once nothing uses it)":
+        "이름이 컨벤션에 맞는 머티리얼 중 하나를 골라, 선택한 머티리얼을 쓰는 모든 오브젝트에 씌웁니다 "
+        "(아무도 안 쓰게 되면 선택한 머티리얼은 삭제)",
     "Same shader setup and textures, values within a glance: no need for one more material":
         "셰이더 구성과 텍스처가 같고 값 차이도 눈에 띄지 않음: 머티리얼을 하나 더 만들 필요 없음",
     "Put this alike material on every object using the selected one, instead of keeping a near copy "
@@ -353,6 +360,10 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
     (r"^(\d+) of (\d+) faces face the wrong way$", r"면 \2개 중 \1개가 잘못된 쪽을 향함"),
     (r"^Flip (\d+) faces?$", r"면 \1개 뒤집기"),
     (r"^Alike: (.+)$", r"비슷함: \1"),
+    (r"^(\d+) materials follow the convention$", r"컨벤션에 맞는 머티리얼 \1개"),
+    (r"^(.+)   \((\d+) objects( · alike)?\)$",
+     lambda m: f"{m.group(1)}   (오브젝트 {m.group(2)}개{' · 비슷함' if m.group(3) else ''})"),
+    (r"^(\d+) objects$", r"오브젝트 \1개"),
     (r"^Alike (\S+)$", r"비슷함 \1"),
     (r"^(.+) · alike (\S+)$", r"\1 · 비슷함 \2"),
     (r"^(\d+) object\(s\) use (.+) instead of (.+)$", r"오브젝트 \1개가 \3 대신 \2 사용"),

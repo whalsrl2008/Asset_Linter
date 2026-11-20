@@ -167,6 +167,7 @@ class DetailsPanel(QtWidgets.QScrollArea):
         self._naming(item, target, evaluation, s)
         if item.kind == 'MATERIAL':
             self._alike_materials(target, s)
+            self._existing_materials(target, s)
         if item.kind == 'MATERIAL' and s.material_structure:
             self._material_builder(target, s)
         if item.kind == 'FLATTEN':
@@ -276,6 +277,48 @@ class DetailsPanel(QtWidgets.QScrollArea):
             form.addRow(row)
         hint = self._value("Same shader setup and textures, values within a glance: "
                            "no need for one more material")
+        hint.setObjectName("hint")
+        form.addRow(hint)
+
+    def _existing_materials(self, material, s):
+        """Any material of the file whose name follows the convention, picked from a list, to use instead."""
+        choices = similar.following(material, s)
+        if not choices:
+            return
+        alike = {m for m, _ in similar.alike(material)}
+        form = self._section("Use an Existing Material")
+        combo = QtWidgets.QComboBox()
+        combo.setObjectName("existingMaterials")
+        combo.setEditable(True)  # type to narrow the list
+        combo.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+        combo.completer().setFilterMode(QtCore.Qt.MatchContains)
+        combo.completer().setCompletionMode(QtWidgets.QCompleter.PopupCompletion)
+        for other in choices:
+            users = len(similar.users(other))
+            tag = " · alike" if other in alike else ""
+            combo.addItem(f"{other.name}   ({users} objects{tag})", other.name)
+        combo.setCurrentIndex(-1)
+        combo.lineEdit().setPlaceholderText(f"{len(choices)} materials follow the convention")
+        use = QtWidgets.QPushButton("Use Instead")
+        use.setEnabled(False)
+        count = len(similar.users(material))
+
+        def picked():
+            index = combo.findText(combo.currentText())
+            name = combo.itemData(index) if index >= 0 else None
+            use.setEnabled(name is not None)
+            if name is not None:
+                use.setToolTip(f"Put {name} on the {count} object(s) using {material.name}; "
+                               f"{material.name} is removed once nothing uses it")
+            return name
+
+        combo.currentTextChanged.connect(lambda _text: picked())
+        use.clicked.connect(lambda: (lambda name: name and self._reuse_material(name))(picked()))
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(combo, 1)
+        row.addWidget(use)
+        form.addRow(row)
+        hint = self._value("Only materials whose names follow the convention are listed")
         hint.setObjectName("hint")
         form.addRow(hint)
 
