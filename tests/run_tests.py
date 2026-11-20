@@ -1616,6 +1616,23 @@ def test_alike_materials():
     assert similar.alike(other_image) == []  # another texture
     assert naming.material_follows(keep, s) and not naming.material_follows(near, s)
 
+    # Packed images (as glTF imports bring them) are told by their contents, not their names.
+    def packed(name, value):
+        image = bpy.data.images.new(name, 4, 4)
+        image.pixels[:] = [value] * 64
+        image.pack()
+        return image
+
+    glb = material("glb wood", (1, 1, 1, 1), image=packed("Image_0", 0.5))
+    glb_again = material("glb wood again", (1, 1, 1, 1), image=packed("Image_0.001", 0.5))
+    glb_other = material("glb oak", (1, 1, 1, 1), image=packed("Image_1", 0.2))
+    # A node feeding nothing (left over, or an output that isn't active) doesn't make it another material.
+    glb_again.node_tree.nodes.new("ShaderNodeTexImage").image = packed("Image_2", 0.9)
+    for name, mat in (("SM_FUR_G01", glb), ("SM_FUR_H01", glb_again), ("SM_FUR_I01", glb_other)):
+        mesh_object(name, mat)
+    assert [m for m, _ in similar.alike(glb)] == [glb_again]
+    assert similar.alike(glb_other) == []
+
     assert bpy.ops.asset_linter.scan() == {'FINISHED'}
     rows = {i.mat.name: i for i in state.items if i.kind == 'MATERIAL'}
     assert rows["yellow paint"].similar == keep.name and rows[keep.name].similar == "yellow paint"

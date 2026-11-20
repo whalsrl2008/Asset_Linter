@@ -1,12 +1,14 @@
 """Materials so alike that one could stand in for the other.
 
-Two materials count as alike when their shaders are built the same (the same nodes, wired the same way,
-with the same settings), they use the same image files, and every value typed into an input differs by
-no more than a glance would tell: colors within ~3% (compared as displayed), other numbers within 0.05 or
-5%. Then, rather than adding one more material to the convention, the objects can use the existing one:
+Two materials count as alike when their shaders are built the same (the same nodes feeding the output,
+wired the same way, with the same settings), they use the same images, and every value typed into an input
+differs by no more than a glance would tell: colors within ~3% (compared as displayed), other numbers
+within 0.05 or 5%. Nodes that feed nothing don't count, and a packed image (as glTF imports bring them) is
+told by its contents, so two imports of the same texture match. Then, rather than adding one more material to the convention, the objects can use the existing one:
 reuse() swaps it into every slot, and the near copy is left without users.
 """
 
+import zlib
 from typing import NamedTuple
 
 import bpy
@@ -25,10 +27,39 @@ class Print(NamedTuple):
     values: tuple  # ((kind, value), ...) compared within tolerance, in the order the shape lists them
 
 
+_packed_keys = {}  # image pointer -> (packed size, key): hashing a big texture once per change is enough
+
+
 def _image_key(image):
-    if image.packed_file is None and image.filepath:
+    packed = image.packed_file
+    if packed is not None:
+        cached = _packed_keys.get(image.as_pointer())
+        if cached is None or cached[0] != packed.size:
+            cached = (packed.size, f"packed:{packed.size}:{zlib.crc32(packed.data):08x}")
+            _packed_keys[image.as_pointer()] = cached
+        return cached[1]
+    if image.filepath:
         return bpy.path.abspath(image.filepath, library=image.library).replace("\\", "/").lower()
     return f"{image.name_full}:{tuple(image.size)}"
+
+
+def _feeding_output(tree):
+    """The nodes the active Material Output reads from, directly or through others."""
+    outputs = [n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL']
+    active = [n for n in outputs if n.is_active_output] or outputs
+    if not active:
+        return set(tree.nodes)  # nothing renders it: compare everything
+    sources = {}
+    for link in tree.links:
+        if not link.is_muted and link.is_valid:
+            sources.setdefault(link.to_node, []).append(link.from_node)
+    reached, stack = set(active), list(active)
+    while stack:
+        for node in sources.get(stack.pop(), ()):
+            if node not in reached:
+                reached.add(node)
+                stack.append(node)
+    return reached
 
 
 def _display(channel):
@@ -60,7 +91,8 @@ def fingerprint(material):
         values = [("c", _display(v)) for v in material.diffuse_color[:3]]
         values += [("v", material.diffuse_color[3]), ("v", material.metallic), ("v", material.roughness)]
         return Print(("plain", settings), tuple(values))
-    nodes = sorted((n for n in tree.nodes if n.type not in _SKIPPED_NODES), key=lambda n: (n.bl_idname, n.name))
+    feeding = _feeding_output(tree)
+    nodes = sorted((n for n in feeding if n.type not in _SKIPPED_NODES), key=lambda n: (n.bl_idname, n.name))
     index = {node.name: i for i, node in enumerate(nodes)}
     shape, values = [], []
     for node in nodes:
@@ -85,7 +117,7 @@ def fingerprint(material):
         shape.append((node.bl_idname, node_settings, image and _image_key(image), group, tuple(typed)))
     links = sorted((index.get(link.from_node.name, -1), link.from_socket.identifier,
                     index.get(link.to_node.name, -1), link.to_socket.identifier)
-                   for link in tree.links if not link.is_muted and link.is_valid)
+                   for link in tree.links if not link.is_muted and link.is_valid and link.to_node in feeding)
     return Print(("nodes", settings, tuple(shape), tuple(links)), tuple(values))
 
 
