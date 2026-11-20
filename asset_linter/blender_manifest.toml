@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "asset_linter"
-version = "0.4.7"
+version = "0.4.8"
 name = "Asset Linter"
 tagline = "Lint object, material and texture names against a convention"
 maintainer = "jomingi"
