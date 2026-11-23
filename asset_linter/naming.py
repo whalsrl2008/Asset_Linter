@@ -11,7 +11,7 @@ import re
 import bpy
 
 from . import conventions as cv
-from . import matconv, scanner
+from . import hierarchy, matconv, scanner
 from .properties import OBJECT_KINDS, ROLE_LABELS
 
 # Trailing words in texture names that the usage suffix replaces (wood_diff_4k -> T_Wood_D).
@@ -47,9 +47,9 @@ IFC_CATEGORIES = {
     "IfcBuildingElementProxy": "ETC",
 }
 # The spatial levels keep a prefix of their own: they are containers, mostly Empties.
-SPATIAL_PREFIXES = {
-    "IfcProject": "PRJ_", "IfcSite": "SITE_", "IfcBuilding": "BLDG_", "IfcBuildingStorey": "LV_", "IfcSpace": "SPC_",
-}
+SPATIAL_PREFIXES = hierarchy.SPATIAL_PREFIXES
+_SPACE_BODY_RE = re.compile(r"[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)?")  # the number is optional: SPC_Entrance
+_FLOOR_CODE_RE = re.compile(r"B?\d+F|RF")  # LV_B1F, LV_12F, LV_RF
 
 
 def named_re(digits):
@@ -63,6 +63,33 @@ def number_digits(s, obj):
     """The digits an object's number must have. None for the spatial levels: their numbers carry meaning
     (building 101, floor 12, unit 1203) rather than count, so any number of digits passes."""
     return None if object_prefix(s, obj) in SPATIAL_PREFIXES.values() else s.number_digits
+
+
+def _spatial_body_ok(ifc_class, body):
+    """Spaces need no number; a site or building may be just its number; a storey may be its floor code."""
+    if ifc_class == "IfcSpace":
+        return _SPACE_BODY_RE.fullmatch(body) is not None
+    if ifc_class in {"IfcSite", "IfcBuilding"} and body.isascii() and body.isdigit():
+        return True
+    if ifc_class == "IfcBuildingStorey" and _FLOOR_CODE_RE.fullmatch(body):
+        return True
+    return named_re(None).fullmatch(body) is not None
+
+
+def _spatial_form(ifc_class):
+    """(the name's form, an example) for a spatial level."""
+    if ifc_class == "IfcSpace":
+        return "<Name>[<number>][_<Part>]", "Entrance"
+    if ifc_class in {"IfcSite", "IfcBuilding"}:
+        return "<Name><number> or <number>", "Dong101"
+    if ifc_class == "IfcBuildingStorey":
+        return "<Name><number> or floor code", "B1F"
+    return "<Name><number>[_<Part>]", "Unit1203"
+
+
+def missing_spatial_class(obj):
+    """The ifc_class an Empty's name asks for (SPC_ -> IfcSpace) while it has none yet, else None."""
+    return None if obj.get("ifc_class") else hierarchy.spatial_class(obj)
 
 
 def number_example(digits):
@@ -213,7 +240,7 @@ def _fixture_lights(fixture):
 
 def object_prefix(s, obj):
     if s.object_categories:
-        spatial = SPATIAL_PREFIXES.get(obj.get("ifc_class"))
+        spatial = SPATIAL_PREFIXES.get(hierarchy.spatial_class(obj))
         if spatial is not None:
             return spatial
         if obj.type == 'LIGHT':
@@ -221,7 +248,7 @@ def object_prefix(s, obj):
         if uses_category(s, obj):
             return f"{_type_prefix(s, obj)}{category_of(s, obj)}_"
         return _type_prefix(s, obj)
-    ifc_prefix = IFC_PREFIXES.get(obj.get("ifc_class"))
+    ifc_prefix = IFC_PREFIXES.get(hierarchy.spatial_class(obj) or obj.get("ifc_class"))
     if ifc_prefix is not None:
         return ifc_prefix
     if obj.type == 'MESH':
@@ -297,12 +324,14 @@ def _structure_issues(obj, name, rule, s):
     if core.startswith(rule.prefix):
         body = core[len(rule.prefix):]
         digits = number_digits(s, obj)
-        if body and not named_re(digits).fullmatch(body):
-            if digits is None:
-                issues.append((cv.ERROR, "Should be <Name><number>[_<Part>], e.g. Unit1203"))
-            else:
-                issues.append((cv.ERROR, f"Should be <Name><{digits}-digit number>[_<Part>], "
-                                         f"e.g. {number_example(digits)}"))
+        spatial = hierarchy.spatial_class(obj)
+        if spatial is not None:
+            if body and not _spatial_body_ok(spatial, body):
+                form, example = _spatial_form(spatial)
+                issues.append((cv.ERROR, f"Should be {form}, e.g. {example}"))
+        elif body and not named_re(digits).fullmatch(body):
+            issues.append((cv.ERROR, f"Should be <Name><{digits}-digit number>[_<Part>], "
+                                     f"e.g. {number_example(digits)}"))
     return issues
 
 
@@ -370,8 +399,10 @@ def expected(item, s):
     if item.kind == 'TEXTURE' and s.material_structure:
         return f"{matconv.TEXTURE_PREFIX}<its material's parts>_<MapType>"
     if item.kind == 'OBJECT' and s.object_categories:
-        digits = number_digits(s, item.obj)
-        return f"{rule.prefix}<Name><{'number' if digits is None else 'N' * digits}>[_<Part>]"
+        spatial = hierarchy.spatial_class(item.obj)
+        if spatial is not None:
+            return rule.prefix + _spatial_form(spatial)[0]
+        return f"{rule.prefix}<Name><{'N' * number_digits(s, item.obj)}>[_<Part>]"
     return f"{rule.prefix}<{cv.CASE_LABELS[rule.case]}>{rule.suffix}"
 
 
@@ -830,8 +861,13 @@ def evaluate(item, s, with_suggestion=True):
             # Says more than the generic missing prefix.
             issues = [i for i in issues if not i[1].startswith("Missing prefix")]
         issues += structure
+    needed = missing_spatial_class(target) if item.kind == 'OBJECT' else None
+    if needed:
+        issues.append((cv.WARNING, f"No ifc_class yet: Apply sets {needed}"))
     suggestion = ""
-    if with_suggestion and issues:
+    if with_suggestion and needed:
+        suggestion = f"ifc_class = {needed}"  # Apply only marks it; its name stays as the person wrote it
+    elif with_suggestion and issues:
         suggestion = suggest_for(item, target, rule, s)
         if suggestion == target.name:
             suggestion = ""

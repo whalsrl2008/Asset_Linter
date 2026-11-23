@@ -20,7 +20,9 @@ from . import origin
 SPACE_CLASS = "IfcSpace"
 SPACE_PREFIX = "SPC_"
 # Objects at these levels are containers of the hierarchy, not things standing on a floor.
-SPATIAL_CLASSES = {"IfcProject", "IfcSite", "IfcBuilding", "IfcBuildingStorey", "IfcSpace"}
+SPATIAL_PREFIXES = {
+    "IfcProject": "PRJ_", "IfcSite": "SITE_", "IfcBuilding": "BLDG_", "IfcBuildingStorey": "LV_", "IfcSpace": "SPC_",
+}
 # An object standing exactly on the plane may sit a hair below it.
 _Z_TOLERANCE = 0.001
 
@@ -48,12 +50,24 @@ def planes(objects, s):
     return [obj for obj in objects if is_plane(obj, s)]
 
 
+def spatial_class(obj):
+    """The spatial level the object stands for: its ifc_class, or for an Empty without one, its name's prefix
+    (SPC_Entrance is a space). None for anything else, also when another ifc_class was set on purpose."""
+    own = obj.get("ifc_class")
+    if own:
+        return own if own in SPATIAL_PREFIXES else None
+    if obj.type != 'EMPTY':
+        return None
+    return next((ifc_class for ifc_class, prefix in SPATIAL_PREFIXES.items()
+                 if obj.name.startswith(prefix) and len(obj.name) > len(prefix)), None)
+
+
 def is_candidate(obj, s):
     """Objects that can be grouped: hierarchy roots, or objects sitting directly in a spatial container."""
-    if obj.get("ifc_class") in SPATIAL_CLASSES or is_plane(obj, s) or is_wall(obj, s):
+    if spatial_class(obj) or is_plane(obj, s) or is_wall(obj, s):
         return False
     parent = obj.parent
-    return parent is None or parent.get("ifc_class") in SPATIAL_CLASSES
+    return parent is None or spatial_class(parent) is not None
 
 
 # MARK: geometry

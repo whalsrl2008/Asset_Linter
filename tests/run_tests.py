@@ -1213,11 +1213,11 @@ def test_categories():
         assert bpy.ops.asset_linter.scan() == {'FINISHED'}
         rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
         assert ev(spatial).status == cv.OK, (name, ev(spatial).issues)
-    assert rules.expected(rows["SPC_Unit1203"], s) == "SPC_<Name><number>[_<Part>]"
-    unnumbered = obj("SPC_Lobby", "IfcSpace", kind='EMPTY')
+    assert rules.expected(rows["SPC_Unit1203"], s) == "SPC_<Name>[<number>][_<Part>]"
+    unnumbered = obj("SPC_Lobby", "IfcSpace", kind='EMPTY')  # a space needs no number
     assert bpy.ops.asset_linter.scan() == {'FINISHED'}
     rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
-    assert "e.g. Unit1203" in ev(unnumbered).issues[0][1] and ev(unnumbered).suggestion == "SPC_Lobby01"
+    assert ev(unnumbered).status == cv.OK, ev(unnumbered).issues
 
     # Instances none of which follows the convention yet: one name for all of them after Apply.
     bench = obj("SM_Bench")
@@ -1690,6 +1690,56 @@ def test_move_on():
     assert active() == ('FRONT', order[2]), active()  # the last one: nothing left, it stays
 
 
+def test_spatial_empties():
+    """Empties named by a spatial prefix are the spatial hierarchy, even before they have an ifc_class."""
+    from asset_linter import hierarchy, inventory
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+    tree = (("PRJ_LGHomeRobotPart2", None, "IfcProject"), ("SITE_01", "PRJ_LGHomeRobotPart2", "IfcSite"),
+            ("BLDG_01", "SITE_01", "IfcBuilding"), ("LV_B1F", "BLDG_01", "IfcBuildingStorey"),
+            ("SPC_Entrance", "LV_B1F", "IfcSpace"), ("SPC_Kitchen01", "LV_B1F", "IfcSpace"))
+    for name, parent, _ifc in tree:
+        empty = bpy.data.objects.new(name, None)
+        scene.collection.objects.link(empty)
+        empty.parent = bpy.data.objects.get(parent) if parent else None
+    mesh = bpy.data.meshes.new("SM_FUR_Shelf01")
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    shelf = bpy.data.objects.new("SM_FUR_Shelf01", mesh)
+    scene.collection.objects.link(shelf)
+    shelf.parent = bpy.data.objects["SPC_Entrance"]
+    state.scope = 'SCENE'
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    rows = {i.obj.name: i for i in state.items if i.kind == 'OBJECT'}
+
+    # No errors, only the missing class; Apply sets it and leaves every name alone.
+    for name, _parent, ifc in tree:
+        evaluation = rules.evaluate(rows[name], s)
+        assert evaluation.status == cv.WARNING, (name, evaluation.issues)
+        assert evaluation.suggestion == f"ifc_class = {ifc}", evaluation.suggestion
+    assert inventory.row(shelf, [])[9] == "SPC_Entrance"  # recognized before Apply too
+    for name, _parent, ifc in tree:
+        assert rules.apply_fix(rows[name], s)
+        target = bpy.data.objects[name]
+        assert target.name == name and target["ifc_class"] == ifc
+        assert rules.evaluate(rows[name], s).status == cv.OK, rules.evaluate(rows[name], s).issues
+
+    # Forms that stay wrong, a mesh with the prefix, and a class set on purpose.
+    for name, ifc in (("SPC_entrance", "IfcSpace"), ("BLDG_Dong", "IfcBuilding"), ("LV_Base", "IfcBuildingStorey"),
+                      ("SITE_A", "IfcSite")):
+        empty = bpy.data.objects.new(name, None)
+        scene.collection.objects.link(empty)
+        empty["ifc_class"] = ifc
+        assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+        row = next(i for i in state.items if i.kind == 'OBJECT' and i.obj == empty)
+        assert rules.evaluate(row, s).status == cv.ERROR, name
+    prefixed_mesh = bpy.data.objects.new("SPC_Mesh", mesh)
+    other = bpy.data.objects.new("SPC_Marker", None)
+    other["ifc_class"] = "IfcSensor"
+    assert hierarchy.spatial_class(prefixed_mesh) is None and hierarchy.spatial_class(other) is None
+
+
 def test_texture_files():
     """A texture's file can be copied under the image's name; the original is kept, nothing overwritten."""
     import os
@@ -1766,7 +1816,7 @@ asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
              test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights, test_i18n, test_normals,
-             test_alike_materials, test_move_on, test_texture_files):
+             test_alike_materials, test_move_on, test_texture_files, test_spatial_empties):
     try:
         test()
         print(f"PASS {test.__name__}")

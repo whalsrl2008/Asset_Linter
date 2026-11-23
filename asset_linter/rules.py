@@ -38,6 +38,9 @@ def apply_fix(item, s):
     step = steps.of(item.kind)
     if step is not None:
         return step.fix(item, s, evaluation)
+    if item.kind == 'OBJECT' and naming.missing_spatial_class(item.target):
+        item.target["ifc_class"] = naming.missing_spatial_class(item.target)
+        return True
     item.target.name = evaluation.suggestion
     return True
 

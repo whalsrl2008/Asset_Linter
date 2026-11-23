@@ -212,8 +212,12 @@ class DetailsPanel(QtWidgets.QScrollArea):
             else:
                 row_label = "Suggestion"
                 apply = QtWidgets.QPushButton("Apply")
-                apply.setToolTip("Rename to the suggested name")
-                apply.clicked.connect(lambda: self._rename(evaluation.suggestion))
+                if item.kind == 'OBJECT' and naming.missing_spatial_class(target):
+                    apply.setToolTip("Set the ifc_class its prefix stands for; the name stays")
+                    apply.clicked.connect(self._set_spatial_class)
+                else:
+                    apply.setToolTip("Rename to the suggested name")
+                    apply.clicked.connect(lambda: self._rename(evaluation.suggestion))
             row.addWidget(suggestion, 1)
             row.addWidget(apply)
             form.addRow(row_label, row)
@@ -557,6 +561,16 @@ class DetailsPanel(QtWidgets.QScrollArea):
             target.name = name
             bpy.ops.ed.undo_push(message="Asset Linter: Rename")
         self.on_change(f"Renamed to {target.name}", True)
+
+    def _set_spatial_class(self):
+        obj = self._target()
+        ifc_class = naming.missing_spatial_class(obj) if obj is not None else None
+        if ifc_class is None:
+            return
+        with bpy.context.temp_override(**self.override()):
+            obj["ifc_class"] = ifc_class
+            bpy.ops.ed.undo_push(message="Asset Linter: Set ifc_class")
+        self.on_change(f"{obj.name}: ifc_class = {ifc_class}")
 
     def _mount_row(self, form, obj, s):
         """Floor / wall / ceiling, stored in the "mount" custom property; Auto guesses from the origin."""

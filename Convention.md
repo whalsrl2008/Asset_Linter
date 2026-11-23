@@ -61,7 +61,11 @@ SM _ FUR _ Chair01            SM _ STR _ Room01 _ Wall
   - 종류는 Blender Light 타입을 따릅니다(`Point`, `Spot`, `Area`, `Sun`). 타입과 다르면 오류입니다.
   - Point·Spot·Area는 조명기구(`SM_LIT_`) 메시의 자식이어야 하고, 아니면 경고합니다. 조명기구를 옮기거나 복제하면 빛도 따라갑니다.
   - 제안 이름은 부모 조명기구 이름에서 만듭니다. 조명기구 이름이 아직 규칙에 맞지 않으면 그 제안 이름을 따릅니다.
-- 공간 계층(Empty)은 IFC 계층 접두사를 씁니다. 공간 계층의 번호는 동·층·호수처럼 **의미 있는 숫자**라서 번호는 필요하지만 자릿수는 검사하지 않습니다. 예: `BLDG_Dong101`, `LV_Floor12`, `SPC_Unit1203`, `SPC_Living01`
+- 공간 계층(Empty)은 IFC 계층 접두사를 씁니다(`PRJ_` `SITE_` `BLDG_` `LV_` `SPC_`). `ifc_class`가 없어도 Empty 이름의 접두사로 공간 계층으로 인식하고, 경고의 **Apply**가 이름은 그대로 두고 맞는 `ifc_class`를 넣습니다. 번호는 동·층·호수처럼 **의미 있는 숫자**라서 자릿수를 검사하지 않습니다.
+  - `SPC_`: 번호 선택. 예: `SPC_Entrance`, `SPC_Kitchen01`, `SPC_Unit1203`
+  - `SITE_`, `BLDG_`: `<이름><번호>` 또는 번호만. 예: `SITE_01`, `BLDG_01`, `BLDG_Dong101`
+  - `LV_`: `<이름><번호>` 또는 층 표기(`B1F`, `12F`, `RF`). 예: `LV_B1F`, `LV_Floor12`
+  - `PRJ_`: `<이름><번호>`. 예: `PRJ_LGHomeRobotPart2`
 
 예: `SM_FUR_Chair01`, `SM_STR_Room01_Wall`, `SM_APP_AirPurifier01`, `SM_LIT_CeilingLamp01`
 

@@ -2,6 +2,8 @@
 
 import csv
 
+from . import hierarchy
+
 CONVENTION_PROPS = ("ifc_class", "ifc_type", "ifc_guid", "device_id")
 
 BASE_COLUMNS = [
@@ -29,7 +31,7 @@ def _ancestors(obj):
 
 
 def _nearest(chain, ifc_class):
-    return next((o.name for o in chain if o.get("ifc_class") == ifc_class), "")
+    return next((o.name for o in chain if hierarchy.spatial_class(o) == ifc_class), "")
 
 
 def _round(values):
