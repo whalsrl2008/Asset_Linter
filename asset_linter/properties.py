@@ -194,6 +194,9 @@ class ASSETLINTER_Item(PropertyGroup):
 
 
 def _on_active_index(self, context):
+    if self.hide_done:  # first: the row picked may be a hidden model
+        from . import hide_done
+        hide_done.apply(context, self)
     if self.isolate:
         isolate.apply(context, self)
     if navigation.suppress_focus or not self.auto_focus:
@@ -220,6 +223,11 @@ def _on_isolate(self, context):
     isolate.refresh(context, self)
 
 
+def _on_hide_done(self, context):
+    from . import hide_done
+    hide_done.refresh(context, self)
+
+
 def _on_ghost_alpha(self, context):
     isolate.set_alpha(self.ghost_alpha)
 
@@ -237,6 +245,9 @@ class ASSETLINTER_State(PropertyGroup):
     isolate: BoolProperty(name="Isolate", default=False, update=_on_isolate,
                           description="Show the active item as usual and everything else as a translucent ghost "
                                       "(Material Preview). Undone before saving and when turned off")
+    hide_done: BoolProperty(name="Hide Done", default=False, update=_on_hide_done,
+                            description="Hide the models that passed every step, with their materials and textures. "
+                                        "The selected item stays visible. Undone before saving and when turned off")
     ghost_alpha: FloatProperty(name="Ghost", default=0.15, min=0.0, max=1.0, subtype='FACTOR',
                                update=_on_ghost_alpha,
                                description="Opacity of the other objects while isolating")

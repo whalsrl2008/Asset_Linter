@@ -16,6 +16,7 @@ accepts them: the mesh data remembers a fingerprint of its normals ("normals_kep
 until its faces change. Check Again forgets it.
 """
 
+import contextlib
 import zlib
 from typing import NamedTuple
 
@@ -91,6 +92,46 @@ def expected(obj, closed):
 
 
 _cache = {}
+# The last signature of each mesh, reused inside cached() until a depsgraph update reports new geometry.
+_signatures = {}
+_wrong = {}
+_trusting = 0
+
+
+@contextlib.contextmanager
+def cached():
+    """For what is only shown: trust the last signature instead of reading every face of every mesh.
+    Fixes and the export gate run outside this and always read the mesh."""
+    global _trusting
+    _trusting += 1
+    try:
+        yield
+    finally:
+        _trusting -= 1
+
+
+def forget(mesh=None):
+    """The mesh (or every mesh) may have changed."""
+    if mesh is None:
+        _signatures.clear()
+    else:
+        _signatures.pop(mesh.as_pointer(), None)
+
+
+def note_updates(depsgraph):
+    for update in depsgraph.updates:
+        if isinstance(update.id, bpy.types.Mesh) and update.is_updated_geometry:
+            forget(update.id.original)
+
+
+def _current_signature(mesh):
+    if _trusting:
+        known = _signatures.get(mesh.as_pointer())
+        if known is not None and known[1:3] == (len(mesh.polygons), len(mesh.vertices)):
+            return known
+    signature = _signature(mesh)
+    _signatures[mesh.as_pointer()] = signature
+    return signature
 
 
 def _signature(mesh):
@@ -115,11 +156,11 @@ def _fingerprint(mesh):
 
 
 def _analyze(mesh):
-    """(closed, faces flipped against Recalculate Outside, face areas)."""
-    key = _signature(mesh)
-    cached = _cache.get(key)
-    if cached is not None:
-        return cached
+    """(signature, closed, faces flipped against Recalculate Outside, face count, area of those faces, all area)."""
+    key = _current_signature(mesh)
+    known = _cache.get(key)
+    if known is not None:
+        return known
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bm.faces.ensure_lookup_table()
@@ -131,36 +172,50 @@ def _analyze(mesh):
     bm.free()
     if len(_cache) > 512:
         _cache.clear()
-    result = (closed, against, areas)
+        _wrong.clear()
+    result = (key, closed, against, len(areas), sum(areas[i] for i in against), sum(areas))
     _cache[key] = result
     return result
+
+
+def _wrong_faces(analysis, direction):
+    """Indices of the faces facing the wrong way, worked out once per mesh state and direction."""
+    key, closed, against, faces, flipped_area, all_area = analysis
+    if closed:
+        keep_against = direction == OUTWARD
+    else:
+        # No inside to tell: the faces with less area against the rest are the wrong ones.
+        keep_against = flipped_area <= all_area - flipped_area
+    if keep_against:
+        return against
+    wrong = _wrong.get(key)
+    if wrong is None:
+        against_set = set(against)
+        wrong = _wrong[key] = tuple(i for i in range(faces) if i not in against_set)
+    return wrong
 
 
 def check(obj):
     """Result, or None for objects without faces."""
     if not applies(obj):
         return None
-    closed, against, areas = _analyze(obj.data)
+    analysis = _analyze(obj.data)
+    closed, faces = analysis[1], analysis[3]
     direction, guessed = expected(obj, closed)
-    faces = len(areas)
-    against_set = set(against)
-    if closed:
-        # Recalculate Outside points every face outward: faces turned against it point inward.
-        wrong = against if direction == OUTWARD else tuple(i for i in range(faces) if i not in against_set)
-    else:
-        # No inside to tell: the faces with less area against the rest are the wrong ones.
-        flipped_area = sum(areas[i] for i in against)
-        rest_area = sum(areas) - flipped_area
-        wrong = against if flipped_area <= rest_area else tuple(i for i in range(faces) if i not in against_set)
+    # Recalculate Outside points every face outward: on a closed mesh, faces turned against it point inward.
+    wrong = _wrong_faces(analysis, direction)
     if wrong and is_kept(obj):
         return Result(direction, guessed, closed, (), faces, True)
-    return Result(direction, guessed, closed, tuple(wrong), faces)
+    return Result(direction, guessed, closed, wrong, faces)
 
 
 def is_kept(obj):
     """True when the normals were accepted as they are and the mesh has not changed since."""
     stored = obj.data.get(KEPT_KEY) if obj.data is not None else None
-    return bool(stored) and str(stored) == _fingerprint(obj.data)
+    if not stored:
+        return False
+    _, count, verts, normals, coords = _current_signature(obj.data)
+    return str(stored) == f"{count}:{verts}:{normals}:{coords}"
 
 
 def keep(obj):
@@ -190,4 +245,6 @@ def fix(obj):
     bm.free()
     mesh.update()
     _cache.clear()
+    _wrong.clear()
+    forget(mesh)
     return True

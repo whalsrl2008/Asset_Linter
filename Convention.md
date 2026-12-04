@@ -75,7 +75,7 @@ SM _ FUR _ Chair01            SM _ STR _ Room01 _ Wall
 
 ```
 Shared (공용 재질):  M_<Type>_<MaterialName>_<Color>_<NN>_<Property>     M_Met_Painted_Yel_01_Prm
-Unique (전용 재질):  M_<CATEGORY>_<AssetName>_<Part>_<NN>_<Property>     M_FUR_Chair_Seat_01_Tex
+Unique (전용 재질):  M_<CATEGORY>_<AssetName>_<Part>_<NN>_<Property>     M_FUR_Chair01_Seat_01_Tex
 ```
 
 - **Shared:** 텍스처가 없거나 여러 에셋이 같이 쓰는 재질입니다. 두 번째 토막이 아래 Type 코드입니다.
@@ -83,8 +83,10 @@ Unique (전용 재질):  M_<CATEGORY>_<AssetName>_<Part>_<NN>_<Property>     M_F
 - **Prefix:** Blender에서는 `M_`만 씁니다. `MI_`(Material Instance)는 엔진의 개념이라 Blender에서는 오류입니다.
 - **NN (Variant):** 항상 붙입니다. 자릿수는 오브젝트와 같은 `number_digits`(기본 2)입니다. 같은 이름의 재질이 둘이면 Blender가 `.001`을 붙이므로, 표면이 다른 재질은 번호로 구분합니다.
 - **Property:** `Prm`은 이미지 텍스처 없이 값만 조절한 재질, `Tex`는 이미지 텍스처가 연결된 재질입니다. **셰이더를 보고 자동 판정**하며, 틀리면 오류이고 Fix로 고칩니다.
-- **Unique의 AssetName:** 그 재질을 쓰는 오브젝트 이름에서 접두사·분류·번호를 뺀 것입니다(`SM_FUR_Chair01` → `Chair`). 같은 모델의 여러 오브젝트(Chair01, Chair02, 인스턴스)가 재질 하나를 같이 씁니다. 서로 다른 모델이면 이름 자체를 다르게 짓습니다(ChairOffice, ChairDining).
-  - 그 재질을 쓰는 오브젝트의 분류와 이름이 맞지 않으면 경고합니다.
+- **Unique의 AssetName:** 그 재질을 쓰는 오브젝트 이름에서 접두사·분류만 뺀 것입니다.
+  - **오브젝트 하나만 쓰면 번호를 남깁니다**(`SM_FUR_Chair01` → `Chair01`). 전용 재질이 어느 오브젝트의 것인지 이름만 보고 알 수 있게 합니다.
+  - **여러 오브젝트가 같이 쓰면 번호를 뺍니다**(`SM_OPN_Door01`, `SM_OPN_Door01.001` … → `Door`). 인스턴스나 같은 모델의 복제본(`Bed01`, `Bed02`)처럼 같은 물건에 쓰는 재질이기 때문입니다.
+  - 그 재질을 쓰는 오브젝트의 분류와 이름이 맞지 않으면 경고하고, 번호가 위 규칙과 다르면 맞는 이름을 제안합니다.
 - **Unique의 Part:** 오브젝트 안에서 그 재질이 쓰이는 부분(PascalCase)입니다. 전체라면 `All`입니다.
 
 **Type** (재질의 물리적 분류)
@@ -143,7 +145,7 @@ Qt 시트의 Name Builder에서 각 목록 옆 **＋** 버튼으로 추가하거
 
 ```
 M_Met_Painted_Yel_01_Tex   →  T_Met_Painted_Yel_01_BC, T_Met_Painted_Yel_01_N
-M_FUR_Chair_Seat_01_Tex    →  T_FUR_Chair_Seat_01_BC
+M_FUR_Chair01_Seat_01_Tex  →  T_FUR_Chair01_Seat_01_BC
 ```
 
 | 표기 | 종류 | 표기 | 종류 |

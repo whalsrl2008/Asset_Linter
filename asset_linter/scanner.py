@@ -170,7 +170,8 @@ def collect(context, scope):
 
 def scan(context, state):
     # Isolate's ghost slots would hide the real materials from the scan.
-    with isolate.suspended(context):
+    from . import hide_done  # it reads the rows through rules, which needs this module
+    with hide_done.suspended(context), isolate.suspended(context):
         return _scan(context, state)
 
 

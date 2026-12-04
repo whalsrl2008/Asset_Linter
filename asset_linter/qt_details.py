@@ -380,9 +380,11 @@ class DetailsPanel(QtWidgets.QScrollArea):
             category_combo.addItem(f"{code}  ·  {label}", code)
         asset_combo = QtWidgets.QComboBox()
         asset_combo.setEditable(True)
-        assets = sorted({naming.object_asset(s, o) for o in users} - {""})
+        assets = [a for a in naming.material_assets(s, material, [o for o in users if o.type == 'MESH']) if a]
         asset_combo.addItems(assets)
-        asset_combo.setToolTip("The object's name without prefix, category and number (SM_FUR_Chair01 -> Chair)")
+        asset_combo.setToolTip("The object's name without prefix and category: with its number when one object "
+                               "uses the material (SM_FUR_Chair01 -> Chair01), without it when several do "
+                               "(instances or copies: Chair)")
         part_edit = QtWidgets.QLineEdit("All")
         part_edit.setToolTip("Where on the asset the material goes, in PascalCase; All for the whole asset")
         number = QtWidgets.QSpinBox()

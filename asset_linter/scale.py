@@ -13,6 +13,8 @@ from typing import NamedTuple
 import bpy
 from mathutils import Matrix, Vector
 
+from . import normals
+
 TOLERANCE = 1e-4
 
 OK, SCALED, MIXED, MANUAL = "OK", "SCALED", "MIXED", "MANUAL"
@@ -117,6 +119,7 @@ def fix(obj):
             if mirrored(scale):
                 data.flip_normals()  # a mirror turns the faces inside out
             data.update()
+            normals.forget(data)
     elif obj.type == 'EMPTY':
         obj.empty_display_size *= max(abs(v) for v in scale)
     for user in users(obj):

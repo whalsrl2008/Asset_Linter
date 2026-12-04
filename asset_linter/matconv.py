@@ -2,9 +2,11 @@
 
 Materials, two kinds told apart by the second part:
     Shared:  M_<Type>_<MaterialName>_<Color>_<NN>_<Property>     M_Met_Painted_Yel_01_Prm
-    Unique:  M_<Category>_<AssetName>_<Part>_<NN>_<Property>     M_FUR_Chair_Seat_01_Tex
+    Unique:  M_<Category>_<AssetName>_<Part>_<NN>_<Property>     M_FUR_Chair01_Seat_01_Tex
+             (AssetName keeps the number of the one object using it: SM_FUR_Chair01 -> Chair01;
+              several objects, such as instances, share the model's name without one: Chair)
 Textures take their material's name with the map type in place of the property:
-    T_Met_Painted_Yel_01_BC,  T_FUR_Chair_Seat_01_N
+    T_Met_Painted_Yel_01_BC,  T_FUR_Chair01_Seat_01_N
 
 Pure name logic here; reading the shader and the scene is left to the callers.
 """

@@ -21,6 +21,8 @@ import fnmatch
 import bpy
 from mathutils import Matrix, Vector
 
+from . import normals
+
 MOUNT_KEY = "mount"
 MANUAL_KEY = "origin_manual"
 MOUNTS = ("floor", "wall", "ceiling")
@@ -203,6 +205,7 @@ def move(obj, target):
     data.transform(Matrix.Translation(-target))
     if isinstance(data, bpy.types.Mesh):
         data.update()
+        normals.forget(data)
     for user in [o for o in bpy.data.objects if o.data == data]:
         # The object moves by the offset in its own axes; its children are held in place.
         user.matrix_basis = user.matrix_basis @ Matrix.Translation(target)

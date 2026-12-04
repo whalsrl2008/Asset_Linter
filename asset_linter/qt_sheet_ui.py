@@ -1,10 +1,12 @@
 """Qt widgets for the sheet window. Imported only after blender_qt.init()."""
 
+import time
+
 import bpy
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import conventions as cv
-from . import front, guid, i18n, isolate, naming, navigation, operators, origin, qt_details, qt_preview, rules, scanner, steps
+from . import front, guid, hide_done, i18n, isolate, naming, navigation, normals, operators, origin, qt_conventions, qt_details, qt_preview, rules, scanner, steps
 from .properties import INSTANCE_KINDS, SCOPE_ITEMS, STAGE_ITEMS, STAGE_KINDS
 
 COLUMNS = ("Type", "Name", "Status", "Issue", "Suggestion", "Info")
@@ -349,7 +351,15 @@ class SheetWindow(QtWidgets.QWidget):
         splitter.addWidget(self._build_list())
         splitter.addWidget(self._build_preview())
         self.details = qt_details.DetailsPanel(self._on_details_change, _override)
-        splitter.addWidget(self.details)
+        self.conventions = qt_conventions.ConventionsPanel(
+            self._on_convention_change,
+            lambda: self._browse(bpy.ops.asset_linter.preset_load, "Choose a file in the Blender window"),
+            lambda: self._browse(bpy.ops.asset_linter.preset_save))
+        # The right side shows the selected item, or the convention while Conventions is pressed.
+        self.side = QtWidgets.QStackedWidget()
+        self.side.addWidget(self.details)
+        self.side.addWidget(self.conventions)
+        splitter.addWidget(self.side)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 0)
@@ -387,6 +397,9 @@ class SheetWindow(QtWidgets.QWidget):
         # blender-qt only flushes posted events and never runs processEvents(), so QTimers never fire.
         # Deferred work goes through Blender timers instead.
         self._refresh_pending = False
+        self._refresh_cost = 0.0
+        self._visual_change = False
+        self._skip_preview = False
         # Renames from the Outliner or scripts don't reliably fire Blender handlers, so compare names once a second.
         bpy.app.timers.register(self._poll_names, first_interval=1.0, persistent=True)
 
@@ -406,8 +419,21 @@ class SheetWindow(QtWidgets.QWidget):
         top.addWidget(scan)
         top.addStretch(1)
         top.addWidget(self.auto_focus)
+        self.conventions_button = QtWidgets.QPushButton("Conventions")
+        self.conventions_button.setCheckable(True)
+        self.conventions_button.setToolTip("Naming convention and its presets")
+        self.conventions_button.toggled.connect(self._show_conventions)
+        objects_csv = QtWidgets.QPushButton("Objects CSV")
+        objects_csv.setToolTip("Write every object with its class, spatial location in the hierarchy and custom "
+                               "properties")
+        objects_csv.clicked.connect(lambda: self._browse(bpy.ops.asset_linter.export_objects))
+        sheet_csv = QtWidgets.QPushButton("Sheet CSV")
+        sheet_csv.setToolTip("Write the sheet with issues and suggestions to a CSV file")
+        sheet_csv.clicked.connect(self.export_sheet)
+        for button in (self.conventions_button, objects_csv, sheet_csv):
+            top.addWidget(button)
 
-        # Steps, shared with the Blender panel through scene.asset_linter.stage.
+        # Steps, kept in scene.asset_linter.stage.
         self.step_buttons = {}
         self.step_group = QtWidgets.QButtonGroup(self)
         self.step_group.setExclusive(True)
@@ -520,6 +546,10 @@ class SheetWindow(QtWidgets.QWidget):
         self.isolate = QtWidgets.QCheckBox("Isolate")
         self.isolate.setToolTip("Show the selected item as usual and everything else as a translucent ghost")
         self.isolate.toggled.connect(self.set_isolate)
+        self.hide_done = QtWidgets.QCheckBox("Hide Done")
+        self.hide_done.setToolTip("Hide the models that passed every step, with their materials and textures. "
+                                  "The selected item stays visible")
+        self.hide_done.toggled.connect(self.set_hide_done)
         self.ghost_alpha = QtWidgets.QSlider(QtCore.Qt.Horizontal)
         self.ghost_alpha.setRange(0, 100)
         self.ghost_alpha.setFixedWidth(90)
@@ -531,7 +561,7 @@ class SheetWindow(QtWidgets.QWidget):
 
         bar = QtWidgets.QHBoxLayout()
         bar.setSpacing(6)
-        for widget in (self.shading, self.overlays, self.isolate, self.ghost_alpha):
+        for widget in (self.shading, self.overlays, self.isolate, self.ghost_alpha, self.hide_done):
             bar.addWidget(widget)
         bar.addStretch(1)
         bar.addWidget(frame)
@@ -598,16 +628,24 @@ class SheetWindow(QtWidgets.QWidget):
 
     # MARK: data
 
-    def schedule_refresh(self):
-        """Debounced: many Blender updates in a row cause one refresh."""
+    def schedule_refresh(self, visual=True):
+        """Debounced: many Blender updates in a row cause one refresh. A slow refresh waits longer, so that on
+        a heavy scene it never takes more than a fifth of Blender's time."""
+        self._visual_change = self._visual_change or visual
         if not self._refresh_pending:
             self._refresh_pending = True
-            bpy.app.timers.register(self._deferred_refresh, first_interval=0.25)
+            bpy.app.timers.register(self._deferred_refresh, first_interval=max(0.25, self._refresh_cost * 4))
 
     def _deferred_refresh(self):
         self._refresh_pending = False
+        started = time.perf_counter()
+        # Only what can look different redraws the preview, which renders the whole scene.
+        self._skip_preview = not self._visual_change
+        self._visual_change = False
         try:
             self.refresh()
+            self._skip_preview = False
+            self._refresh_cost = time.perf_counter() - started
         except RuntimeError:
             pass  # the Qt object was already destroyed
         return None
@@ -617,7 +655,7 @@ class SheetWindow(QtWidgets.QWidget):
             if self.isVisible():
                 items = bpy.context.scene.asset_linter.items
                 names = [item.target.name if item.target else "(removed)" for item in items]
-                stage = bpy.context.scene.asset_linter.stage  # the Blender panel may have switched steps
+                stage = bpy.context.scene.asset_linter.stage  # an undo may have switched steps
                 if names != [row.name for row in self.model.all_rows] or stage != self._shown_stage:
                     self.refresh()
         except RuntimeError:
@@ -625,20 +663,28 @@ class SheetWindow(QtWidgets.QWidget):
         return 1.0
 
     def refresh(self, note=""):
+        with normals.cached():
+            self._refresh(note)
+
+    def _refresh(self, note):
         state = bpy.context.scene.asset_linter
         index = self.scope.findData(state.scope)
         if index >= 0:
             self.scope.setCurrentIndex(index)
         # Mirror the Blender panel's isolate settings without echoing them back.
         self.isolate.blockSignals(True)
+        self.hide_done.blockSignals(True)
         self.ghost_alpha.blockSignals(True)
         self.isolate.setChecked(state.isolate)
+        self.hide_done.setChecked(state.hide_done)
         self.ghost_alpha.setValue(round(state.ghost_alpha * 100))
         self.isolate.blockSignals(False)
+        self.hide_done.blockSignals(False)
         self.ghost_alpha.blockSignals(False)
         self.ghost_alpha.setEnabled(state.isolate)
         self.model.kinds = STAGE_KINDS[state.stage]
         self.model.refresh()
+        hide_done.refresh(bpy.context, state)  # what was just fixed may have finished a model
         self._update_steps(state)
         if self._guid_note:
             note = f"{note}    {self._guid_note}" if note else self._guid_note
@@ -651,18 +697,20 @@ class SheetWindow(QtWidgets.QWidget):
             summary = "No items yet. Press Scan."
         summary, note = i18n.tr_any(summary), i18n.tr_any(note)
         self.status.setText(f"{summary}    {note}" if note else summary)
+        if self.side.currentWidget() is self.conventions:
+            self.conventions.load()  # a preset may have just been loaded
         i18n.translate_widgets(self)  # whatever was (re)built in English: labels, buttons, tooltips
         self._sync_active(state)
 
     def _sync_active(self, state):
-        """Details and preview follow scene.asset_linter.active_index, also when the Blender panel changes it."""
+        """Details and preview follow scene.asset_linter.active_index."""
         index = state.active_index if 0 <= state.active_index < len(state.items) else -1
         self.details.show_item(index)
         if index != self._shown_index:
             self._shown_index = index
             names, _material = isolate.focus_of(state, bpy.context.view_layer) if index >= 0 else (set(), None)
             self.preview.frame([obj for obj in bpy.context.view_layer.objects if obj.name in names])
-        else:
+        elif not self._skip_preview:
             self.preview.request()
         item = state.items[index] if index >= 0 else None
         s = bpy.context.scene.asset_linter_conv
@@ -817,6 +865,12 @@ class SheetWindow(QtWidgets.QWidget):
             bpy.context.scene.asset_linter.isolate = on
         self.ghost_alpha.setEnabled(on)
 
+    def set_hide_done(self, on):
+        with bpy.context.temp_override(**_override()):
+            bpy.context.scene.asset_linter.hide_done = on
+        _redraw_blender()
+        self.preview.request()
+
     def set_ghost_alpha(self, value):
         bpy.context.scene.asset_linter.ghost_alpha = value / 100
 
@@ -830,12 +884,32 @@ class SheetWindow(QtWidgets.QWidget):
         _redraw_blender()
         self.refresh()
 
-    def export_usdz(self):
-        # Blender's file browser opens in a window of its own; the operator rescans and gates the export.
-        # The sheet stays above every Blender window, so it steps aside until the file browser closes.
+    def _show_conventions(self, on):
+        if on:
+            self.conventions.load()
+        self.side.setCurrentWidget(self.conventions if on else self.details)
+
+    def _on_convention_change(self, identifier):
         with bpy.context.temp_override(**_override()):
-            bpy.ops.asset_linter.export_usdz('INVOKE_DEFAULT')
-        self.refresh("Choose where to save in the Blender window")
+            bpy.ops.ed.undo_push(message="Asset Linter: Convention")
+        self.refresh(f"Convention changed: {identifier}")
+
+    def export_sheet(self):
+        if not bpy.context.scene.asset_linter.items:
+            self.refresh("No items yet. Press Scan.")
+            return
+        self._browse(bpy.ops.asset_linter.export_csv)
+
+    def export_usdz(self):
+        # The operator rescans and gates the export.
+        self._browse(bpy.ops.asset_linter.export_usdz)
+
+    def _browse(self, operator, note="Choose where to save in the Blender window"):
+        """Run an operator with a file browser. It opens in a Blender window of its own, and the sheet stays above
+        every Blender window, so it steps aside until the file browser closes."""
+        with bpy.context.temp_override(**_override()):
+            operator('INVOKE_DEFAULT')
+        self.refresh(note)
         self.hide()
         waited = [0.0]
 
@@ -947,13 +1021,21 @@ _HANDLER_LISTS = ("depsgraph_update_post", "load_post", "undo_post", "redo_post"
 def install_handlers(window):
     @bpy.app.handlers.persistent
     def on_blender_change(*args):
+        depsgraph = args[1] if len(args) > 1 and isinstance(args[1], bpy.types.Depsgraph) else None
+        if depsgraph is not None:
+            normals.note_updates(depsgraph)
+        else:
+            normals.forget()  # undo, redo or another file: any mesh may be different
         # The preview's own draw, not a change worth refreshing for.
         if qt_preview.drawing:
             return
-        if len(args) > 1 and isinstance(args[1], bpy.types.Depsgraph) and qt_preview.is_own_update(args[1]):
+        if depsgraph is not None and qt_preview.is_own_update(depsgraph):
             return
+        # Selecting reports objects without any of these: the rows may change, the picture does not.
+        visual = depsgraph is None or any(u.is_updated_geometry or u.is_updated_transform or u.is_updated_shading
+                                          for u in depsgraph.updates)
         try:
-            window.schedule_refresh()
+            window.schedule_refresh(visual)
         except RuntimeError:
             pass  # the Qt object was already destroyed
 

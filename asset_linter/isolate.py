@@ -15,7 +15,7 @@ GHOST_NAME = ".AssetLinter Ghost"
 GHOST_COLOR = (0.55, 0.6, 0.65)
 # Leading underscore: Blender hides the property from the Custom Properties panel.
 _KEY = "_asset_linter_ghost"
-_SLOT_TYPES = {'MESH', 'CURVE', 'SURFACE', 'META', 'FONT', 'CURVES', 'POINTCLOUD', 'VOLUME'}
+SLOT_TYPES = {'MESH', 'CURVE', 'SURFACE', 'META', 'FONT', 'CURVES', 'POINTCLOUD', 'VOLUME'}
 
 
 def _ghost_material(alpha):
@@ -71,8 +71,23 @@ def focus_of(state, view_layer):
     return users, material
 
 
+def real_materials(obj):
+    """The object's materials per slot, as they are without the ghost."""
+    record = obj.get(_KEY, {})
+    materials = []
+    for index, slot in enumerate(obj.material_slots):
+        entry = record.get(str(index))
+        if entry is None:
+            materials.append(slot.material)
+        elif entry.get("link", 'DATA') == 'OBJECT':
+            materials.append(entry.get("material"))
+        else:
+            materials.append(obj.data.materials[index])
+    return materials
+
+
 def _ghostable(obj):
-    if obj.type not in _SLOT_TYPES or obj.library is not None or obj.data is None:
+    if obj.type not in SLOT_TYPES or obj.library is not None or obj.data is None:
         return False
     # An object without slots gets one added to its data, which linked data does not allow.
     return len(obj.material_slots) > 0 or obj.data.library is None

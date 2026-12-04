@@ -10,6 +10,8 @@ import sys
 
 import bpy
 
+from . import i18n, normals
+
 _window = None
 _initialized = False
 _available = None
@@ -128,7 +130,11 @@ def open_window():
         _window = qt_sheet_ui.SheetWindow()
         qt_sheet_ui.install_handlers(_window)
     blender_qt.register_window(_window, unique=True, on_close=_closed)
-    _window.refresh()
+    # Nothing watched the meshes while the window was closed. The first check of a heavy scene takes a while,
+    # so the window shows up before it starts.
+    normals.forget()
+    _window.status.setText(i18n.tr("Checking..."))
+    _window.schedule_refresh()
     return _window
 
 

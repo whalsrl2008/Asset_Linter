@@ -29,7 +29,7 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
 
 ## 사용법
 
-3D View 또는 Shader Editor 사이드바(N) → **Asset Linter** 탭
+3D View 또는 Shader Editor 사이드바(N) → **Asset Linter** 탭 → **Asset Linter 열기**. 스캔, 검사, 수정, 이름 규칙, 내보내기는 모두 이 Qt 창에서 합니다. 창이 닫혀 있으면 애드온은 씬을 검사하지 않습니다.
 
 1. **Scope**(Selected / Scene / File)를 고르고 **Scan** → 시트가 만들어집니다. 검사는 일곱 단계로 나뉘고, 시트는 한 번에 한 단계만 보여 줍니다. Scan을 누르면 오류가 남은 첫 단계가 열립니다.
 
@@ -61,7 +61,7 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
      - **Fix**는 원점을 그 면 중심으로 옮깁니다. 메시와 자식은 제자리에 있고, 같은 데이터를 쓰는 인스턴스도 함께 옮겨집니다.
    - **직접 지정:** Qt 시트에서 항목을 고르면 미리보기에 바운딩박스와 스냅 포인트 27개(꼭짓점, 모서리 중점, 면 중심, 박스 중심)가 보입니다. 점에 커서를 올리면 주황색으로 강조되고, 클릭하면 원점이 그 점으로 옮겨집니다. 초록 점은 지금 원점, 파란 점선 원은 mount 규칙이 원하는 위치입니다. 박스 뒤에 가려진 점은 흐리게 그려지고, 겹치면 보이는 점이 우선입니다.
      - 직접 지정한 원점은 메시 데이터의 커스텀 프로퍼티 `origin_manual`로 표시되어 인스턴스끼리 공유하고, mount 규칙 검사에서 빠져 항상 통과입니다. 상세 패널(또는 Blender 패널)의 **Back to Auto**로 다시 규칙 검사를 받게 합니다. 원점은 그대로 있고, Fix를 눌러야 규칙 위치로 옮겨집니다.
-   - **현재대로 유지(Keep As Is):** 원점을 이미 원하는 곳에 잡아 뒀는데 규칙이 경고하면, 상세 패널(또는 Blender 패널)의 **Keep As Is**로 지금 위치를 그대로 인정합니다. 아무것도 움직이지 않고, 스냅 포인트가 아닌 위치도 됩니다. 직접 지정과 같이 `origin_manual`로 표시되고 **Back to Auto**로 되돌립니다. Qt 시트 아래 **Keep Selected As Is**로 선택한 여러 줄을 한 번에 인정할 수 있습니다.
+   - **현재대로 유지(Keep As Is):** 원점을 이미 원하는 곳에 잡아 뒀는데 규칙이 경고하면, 상세 패널의 **Keep As Is**로 지금 위치를 그대로 인정합니다. 아무것도 움직이지 않고, 스냅 포인트가 아닌 위치도 됩니다. 직접 지정과 같이 `origin_manual`로 표시되고 **Back to Auto**로 되돌립니다. Qt 시트 아래 **Keep Selected As Is**로 선택한 여러 줄을 한 번에 인정할 수 있습니다.
    - 원점을 옮기면 다시 스캔해서 Hierarchy 단계의 바닥 판정에 바로 반영됩니다.
 
    **Hierarchy 단계:**
@@ -74,7 +74,7 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
 
    **Front 단계:**
    - 컨벤션의 **Front Axis**(기본 `-Y`, Blender Front 뷰 쪽)가 모든 모델의 전면 방향입니다.
-   - Qt 시트에서 항목을 고르면 미리보기에 로컬 바운딩박스가 보입니다. 면(옆면·윗면·아랫면)에 커서를 올리면 그 면이 강조되고, 클릭하면 그 면이 전면이 됩니다. 클릭 뒤에는 전면이 정해지지 않은 다음 모델로 넘어갑니다. 드래그는 지금처럼 회전입니다. 상세 패널과 Blender 패널의 `+X / -X / +Y / -Y / +Z / -Z` 버튼으로도 정할 수 있습니다.
+   - Qt 시트에서 항목을 고르면 미리보기에 로컬 바운딩박스가 보입니다. 면(옆면·윗면·아랫면)에 커서를 올리면 그 면이 강조되고, 클릭하면 그 면이 전면이 됩니다. 클릭 뒤에는 전면이 정해지지 않은 다음 모델로 넘어갑니다. 드래그는 지금처럼 회전입니다. 상세 패널의 `+X / -X / +Y / -Y / +Z / -Z` 버튼으로도 정할 수 있습니다.
    - 메시를 원점 기준으로 90° 단위로 돌리고 오브젝트는 반대로 돌려서, 화면에서는 아무것도 움직이지 않고 로컬 축만 맞춰집니다. 옆면을 고르면 Z축으로 돌리고, 윗면·아랫면을 고르면(누워서 만들어진 모델) 메시를 세웁니다. 세울 때는 원점을 상자의 같은 스냅 포인트로 옮겨(아랫면 중심은 계속 아랫면 중심) 원점 규칙도 그대로 지켜집니다. 같은 메시를 쓰는 인스턴스와 자식도 제자리에 있습니다.
    - 정한 축은 메시 데이터의 커스텀 프로퍼티 `front_axis`에 남습니다. 인스턴스끼리 공유하고, 나중에 Front Axis를 바꾸면 경고가 뜨고 **Fix**로 새 축에 맞게 다시 돌립니다.
    - 메시만 검사합니다. Curve·Light·Empty·Camera 같은 오브젝트는 전면이 의미가 없어 이 단계에 나오지 않습니다(Curve 등 지오메트리가 있는 오브젝트의 원점은 Origin 단계에서 계속 검사).
@@ -101,12 +101,13 @@ python tools/slim_wheel.py asset_linter/wheels/pyside6_essentials-*-win_amd64.wh
      - 머티리얼·텍스처·Flatten 항목이면 그 머티리얼이 칠해진 면만 원래대로 보입니다. 같은 오브젝트의 다른 머티리얼도 고스트가 됩니다.
 
      메시와 머티리얼은 건드리지 않습니다. 다른 오브젝트의 슬롯 연결을 잠시 Object로 바꿔 고스트 머티리얼을 끼울 뿐입니다. 끄면 원래대로 돌아오고, 저장할 때는 잠시 원래대로 되돌린 상태로 저장했다가 다시 켭니다. Scan과 내보내기(USDZ, Objects CSV)도 원래 머티리얼을 기준으로 동작하며, 파일을 열면 Isolate는 꺼진 상태로 시작합니다.
+   - **Hide Done:** 켜면 모든 단계를 통과한 모델을 뷰에서 숨겨 남은 작업만 볼 수 있습니다. 모델 자신의 항목과 그 머티리얼·텍스처가 모두 통과(경고 없음)해야 완료로 봅니다. 선택한 항목은 완료여도 계속 보이고, 조명·카메라·Empty는 숨기지 않습니다. 직접 숨긴 오브젝트는 그대로 두며, 저장·Scan·내보내기에는 영향이 없습니다.
 6. **별도 창:** Scan 옆 창 아이콘을 누르면 시트가 크기를 바꿀 수 있는 별도 창(Properties 편집기의 Scene 탭)에 열립니다. 창이 넓으면 Info 열(타입·`ifc_class`·텍스처 용도)이 추가됩니다. 이 창에서 항목을 클릭해도 View Selected와 Shader Editor 표시는 메인 창에서 일어납니다.
 7. **Objects CSV:** 범위 안 오브젝트를 계층 순서대로 내보냅니다. 열은 이름, Blender 타입, `ifc_class`·`ifc_type`·`ifc_guid`·`device_id`, 부모, 소속 Building·Storey·Space, 계층 경로, 월드 위치·크기(m), 머티리얼, Collection, 숨김 여부이고, 그 밖의 커스텀 프로퍼티는 열로 추가됩니다. **Sheet CSV**는 린트 결과(문제·제안 이름)를 내보냅니다.
 
-## Qt 시트 창 (프로토타입)
+## Qt 시트 창
 
-PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)를 불러올 수 있으면 Scan 옆에 **Qt** 버튼이 생깁니다. 누르면 Blender 위에 붙어 있는 별도 Qt 창이 열립니다. 이 창에서는 열 정렬(기본: 오류 먼저), 열 너비 조절, 문제 필터, 이름 검색, 여러 행 선택 후 일괄 적용, 이름 셀 더블클릭 편집을 할 수 있습니다. 행을 선택하면 메인 창에서 View Selected와 Shader Editor 표시가 일어납니다.
+사이드바의 **Asset Linter 열기**를 누르면 Blender 위에 붙어 있는 별도 Qt 창이 열립니다. PySide6와 [blender-qt](https://pypi.org/project/blender-qt/)가 필요하며 패키지에 들어 있습니다. 위쪽 **이름 규칙** 버튼은 오른쪽 칸을 규칙 설정과 프리셋 저장·불러오기로 바꾸고, **Objects CSV**·**Sheet CSV**는 파일로 내보냅니다. 이 창에서는 열 정렬(기본: 오류 먼저), 열 너비 조절, 문제 필터, 이름 검색, 여러 행 선택 후 일괄 적용, 이름 셀 더블클릭 편집을 할 수 있습니다. 행을 선택하면 메인 창에서 View Selected와 Shader Editor 표시가 일어납니다.
 
 창은 세 칸으로 나뉩니다. 칸 사이 경계를 끌어 너비를 바꿀 수 있습니다.
 
@@ -176,7 +177,7 @@ Preferences → Add-ons → Asset Linter의 **Language**에서 English / 한국�
 | 대상 | 기본 규칙 |
 |---|---|
 | 오브젝트 | 메시: `<타입>_<분류>_<이름><번호>[_<부위>]` (예: `SM_FUR_Chair01`, `SM_STR_Room01_Wall`, `SM_APP_AirPurifier01`). 분류 코드(`STR`·`OPN`·`FUR`·`APP`·`LIT`·`ELE`·`HVC`·`PLB`·`SNS`·`FIR`·`SGN`·`ETC`)는 `ifc_class`를 따릅니다. Light 오브젝트: `LGT_<종류>_<조명기구 이름>` (`SM_LIT_LightBulb01`의 자식 `LGT_Point_LightBulb01`, Sun만 단독 `LGT_Sun_Main01`). 다른 타입: `<타입>_<이름><번호>` (`CAM_Main01`). 번호는 필수이고 자릿수는 **Number Digits**(기본 2, 정확히 그 자릿수)로 정합니다. 공간 계층의 번호는 의미 있는 숫자라 자릿수를 검사하지 않습니다. `SPC_`는 번호가 없어도 되고(`SPC_Entrance`), `SITE_`·`BLDG_`는 번호만(`BLDG_01`), `LV_`는 층 표기(`LV_B1F`, `LV_RF`)도 됩니다. `ifc_class`가 없는 Empty도 접두사로 공간 계층으로 인식하며, Apply는 이름을 바꾸지 않고 맞는 `ifc_class`만 넣습니다. Alt+D 인스턴스의 `.001`은 허용합니다. 자세한 규칙은 Convention.md 1·5절 |
-| 머티리얼 | Shared `M_<Type>_<MaterialName>_<Color>_<NN>_<Prm|Tex>` (예: `M_Met_Painted_Yel_01_Prm`), Unique `M_<분류>_<AssetName>_<Part>_<NN>_<Prm|Tex>` (예: `M_FUR_Chair_Seat_01_Tex`). Prm/Tex는 셰이더의 이미지 텍스처 유무로 자동 판정. `MI_`는 Blender에서 쓰지 않음 |
+| 머티리얼 | Shared `M_<Type>_<MaterialName>_<Color>_<NN>_<Prm|Tex>` (예: `M_Met_Painted_Yel_01_Prm`), Unique `M_<분류>_<AssetName>_<Part>_<NN>_<Prm|Tex>` (예: `M_FUR_Chair01_Seat_01_Tex`, AssetName은 오브젝트 하나만 쓰면 번호까지 포함, 인스턴스·복제본 여러 개가 같이 쓰면 번호 없이). Prm/Tex는 셰이더의 이미지 텍스처 유무로 자동 판정. `MI_`는 Blender에서 쓰지 않음 |
 | 텍스처 | 머티리얼 이름의 `M_`→`T_`, Property→MapType (예: `T_Met_Painted_Yel_01_BC`). MapType은 셰이더 연결로 판별(`BC` `N` `M` `R` `ORM` `MRA` `E` `A` `SSS` `CC` `TR` `H` `S`). 파일 이름이 이미지 이름과 같은지, Pack 여부, `03_Textures`·`textures` 폴더 안인지도 검사. 파일 이름이 다르면 **Copy File as Named**(이름대로 파일 복사)나 Apply로 같은 폴더에 이미지 이름으로 복사해 그 파일을 씁니다. 원본은 다른 .blend를 위해 남기고(직접 삭제), 같은 이름의 다른 파일은 덮어쓰지 않으며, 디스크 복사는 Ctrl+Z로 되돌려지지 않습니다 |
 
 텍스처 용도는 노드 연결을 따라가 자동 감지합니다 (Principled BSDF 입력, Normal Map, Bump, Displacement 등). 여러 채널에 쓰이면 Packed로 보고, Separate Color에서 Metallic이 어느 채널인지로 `ORM`/`MRA`를 가립니다. 감지가 틀리면 상세 박스의 **Usage**에서 직접 바꿀 수 있습니다.

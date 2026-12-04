@@ -61,7 +61,12 @@ KO = {
     "Fixed in this session (had issues, has none now)": "이번 작업에서 고친 항목 (문제가 있었다가 지금은 없음)",
     # Preview
     "Material Preview": "머티리얼 미리보기", "Solid": "솔리드", "Overlays": "오버레이", "Isolate": "격리",
-    "Frame": "맞춤", "Ghost opacity": "고스트 불투명도",
+    "Frame": "맞춤", "Ghost opacity": "고스트 불투명도", "Hide Done": "완료 숨기기",
+    "Hide the models that passed every step, with their materials and textures. The selected item stays visible":
+        "모든 단계를 통과한 모델을 숨깁니다(머티리얼·텍스처 포함). 선택한 항목은 계속 보입니다",
+    "Hide the models that passed every step, with their materials and textures. "
+    "The selected item stays visible. Undone before saving and when turned off":
+        "모든 단계를 통과한 모델을 숨깁니다(머티리얼·텍스처 포함). 선택한 항목은 계속 보이며, 저장할 때와 끌 때 원래대로 돌아옵니다",
     "Grid, selection outline and other 3D View overlays": "그리드, 선택 외곽선 등 3D 뷰 오버레이",
     "Show the selected item as usual and everything else as a translucent ghost":
         "선택한 항목은 그대로, 나머지는 반투명 고스트로 표시",
@@ -93,6 +98,11 @@ KO = {
         "이미 맞음: 원점을 지금 위치 그대로 두고 더 검사하지 않음 (아무것도 안 움직임, '자동으로 되돌리기'로 취소)",
     "Accept the selected origins where they are now; nothing moves (Back to Auto undoes it)":
         "선택한 원점을 지금 위치 그대로 인정. 아무것도 안 움직임 ('자동으로 되돌리기'로 취소)",
+    "The selected objects belong where they are now (a switch or a sign on a room's edge): "
+    "keep them in their space; moving one to another space checks it again":
+        "선택한 오브젝트가 지금 공간에 있는 게 맞음 (방 경계의 스위치·표지판 등): 그대로 둠. "
+        "다른 공간으로 옮기면 다시 검사함",
+    "Kept outside the spaces": "공간 밖에 그대로 둠",
     "Already right: accept this row as it is, without changing the model (an origin counts as set by hand, "
     "normals pass until the mesh changes, a front no longer matters)":
         "이미 맞음: 모델을 바꾸지 않고 지금 그대로 인정 (원점은 직접 지정, 노멀은 메시가 바뀔 때까지 통과, 정면은 상관없음으로 처리)",
@@ -201,7 +211,6 @@ KO = {
     "Custom pattern is not a valid regex": "추가 정규식이 올바르지 않음",
     "MI_ (Material Instance) is for engines: use M_ in Blender": "MI_(Material Instance)는 엔진용: Blender에서는 M_",
     "AssetName should be PascalCase": "AssetName은 PascalCase여야 함",
-    "AssetName is the object's name without its number": "AssetName은 오브젝트 이름에서 번호를 뺀 것",
     "Part should be PascalCase (All for the whole object)": "부위는 PascalCase (전체면 All)",
     "Should end in _Prm (no image texture) or _Tex": "_Prm(이미지 텍스처 없음) 또는 _Tex로 끝나야 함",
     "Missing map type at the end": "끝에 맵 종류(MapType)가 없음",
@@ -259,7 +268,9 @@ KO = {
     "Export Sheet (CSV)": "시트 CSV 내보내기", "Export USDZ": "USDZ 내보내기", "Load Convention": "컨벤션 불러오기",
     "Save Convention": "컨벤션 저장", "Open Qt Sheet": "Qt 시트 열기", "Open Sheet Window": "시트 창 열기",
     "Set Front": "정면 지정", "Show": "보기", "Step": "단계", "Next Issue": "다음 문제", "Objects CSV": "오브젝트 CSV",
-    "Sheet CSV": "시트 CSV", "All clear": "모두 통과", "Press Scan to build the sheet": "스캔을 눌러 시트를 만드세요",
+    "Sheet CSV": "시트 CSV", "All clear": "모두 통과", "Checking...": "확인 중...", "Open Asset Linter": "Asset Linter 열기", "Conventions": "이름 규칙",
+    "The Qt sheet is not available in this install": "이 설치본에서는 Qt 창을 사용할 수 없습니다",
+    "Choose a file in the Blender window": "Blender 창에서 파일을 고르세요", "Normals not checked": "노멀 검사 안 함", "Press Scan to build the sheet": "스캔을 눌러 시트를 만드세요",
     "Apply All Visible Suggestions": "보이는 제안 모두 적용", "Front side (local):": "정면 쪽 (로컬):",
     "Or click its front face in the sheet window's preview": "또는 시트 창 미리보기에서 정면을 클릭",
     "Or click a point on its box in the sheet window's preview": "또는 시트 창 미리보기에서 상자의 점을 클릭",
@@ -310,6 +321,9 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
     (r"^Extra parts? (.+)$", r"남는 부분: \1"),
     (r"^Used by (.+) objects, not (\w+)$", r"\1 오브젝트가 사용함 (\2 아님)"),
     (r"^No object named (\w+) uses it \(used by (.+)\)$", r"\1이라는 오브젝트가 쓰지 않음 (사용: \2)"),
+    (r"^AssetName takes the object's number: (\w+)$", r"AssetName에 오브젝트 번호를 넣어야 함: \1"),
+    (r"^Used by (\d+) objects: AssetName without the number: (\w+)$",
+     r"오브젝트 \1개가 사용함: AssetName에서 번호를 빼야 함: \2"),
     (r"^Used as (.+): should end in _(\w+)$",
      lambda m: f"{'여러 채널 묶음' if m.group(1) == 'Packed' else tr(m.group(1))}(으)로 쓰임: _{m.group(2)}로 끝나야 함"),
     (r"^Should follow its material: (.+)$", r"머티리얼 이름을 따라야 함: \1"),
@@ -318,6 +332,7 @@ _PATTERNS = [(re.compile(p), r) for p, r in (
     (r"^Not in a texture folder \((.+)\)$", r"텍스처 폴더 밖에 있음 (\1)"),
     (r"^Floor plane not grouped yet \((\d+) objects on it\)$", r"바닥이 아직 묶이지 않음 (위에 오브젝트 \1개)"),
     (r"^Stands on (.+), not grouped under (.+)$", r"\1 위에 있지만 \2에 묶이지 않음"),
+    (r"^Kept in (.+)$", r"\1에 그대로 둠"),
     (r"^Scale is (.+?)( \(mirrored\))?, not 1, 1, 1$",
      lambda m: f"스케일이 {m.group(1)}{' (미러)' if m.group(2) else ''}, 1, 1, 1이 아님"),
     (r"^Front was set facing (\S+), the convention is (\S+)$", r"정면이 \1로 지정됨, 규칙은 \2"),

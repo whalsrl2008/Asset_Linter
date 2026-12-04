@@ -5,9 +5,6 @@ import bpy
 # Set while the linter itself changes active_index, so the update callback does not focus twice.
 suppress_focus = False
 
-# Pointers of windows opened to show the sheet; their panels poll on this.
-sheet_windows = set()
-
 
 def _window_region(area):
     return next((r for r in area.regions if r.type == 'WINDOW'), None)
@@ -18,47 +15,11 @@ def _has_view3d(window):
 
 
 def main_window(context):
-    """The window to show items in: the current one, unless it is a sheet window without a 3D View."""
+    """The window to show items in: the current one, unless it has no 3D View."""
     window = context.window
     if window is not None and _has_view3d(window):
         return window
     return next((w for w in context.window_manager.windows if _has_view3d(w)), window)
-
-
-def open_sheet_window(context):
-    """Duplicate an area into a new window and turn it into a Properties editor showing the sheet."""
-    window = main_window(context)
-    if window is None:
-        return None
-    area = max(window.screen.areas, key=lambda a: a.width * a.height)
-    before = {w.as_pointer() for w in context.window_manager.windows}
-    with context.temp_override(window=window, screen=window.screen, area=area, region=_window_region(area)):
-        bpy.ops.screen.area_dupli('INVOKE_DEFAULT')
-    new_window = next((w for w in context.window_manager.windows if w.as_pointer() not in before), None)
-    if new_window is None:
-        return None
-    sheet_area = new_window.screen.areas[0]
-    sheet_area.ui_type = 'PROPERTIES'
-    sheet_windows.add(new_window.as_pointer())
-    _show_scene_tab_later(sheet_area)
-    return new_window
-
-
-def _show_scene_tab_later(area):
-    """The Properties tabs only exist after the first redraw, so pick the Scene tab from a timer."""
-    attempts = [0]
-
-    def show():
-        try:
-            area.spaces.active.context = 'SCENE'
-        except TypeError:
-            attempts[0] += 1
-            return 0.05 if attempts[0] < 20 else None
-        except ReferenceError:
-            pass
-        return None
-
-    bpy.app.timers.register(show, first_interval=0.05)
 
 
 def focus_item(context, item, state):

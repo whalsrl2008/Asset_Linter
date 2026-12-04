@@ -121,6 +121,8 @@ class Normals(Step):
 
     def info(self, item, s):
         result = normals.check(item.target)
+        if result is None:  # hidden from renders or emptied since the scan
+            return "Normals not checked"
         shape = "Closed" if result.closed else "Open"
         if result.kept:
             return f"{shape} · kept as is"
@@ -281,9 +283,20 @@ class Placement(Step):
         if not item.used_in:
             return Evaluation(cv.OK, [], "")
         space = space_name(item, s)
-        if hierarchy.group_of(obj, space) is not None:
+        if hierarchy.group_of(obj, space) is not None or hierarchy.space_kept(obj):
             return Evaluation(cv.OK, [], "")
         return Evaluation(cv.WARNING, [(cv.WARNING, f"Stands on {item.used_in}, not grouped under {space}")], space)
+
+    keeps = True
+
+    def can_keep(self, item, s):
+        # Only the grouping itself: a wrong origin is fixed in the Origin step, a floor plane is grouped.
+        if item.is_wall or item.is_plane or not item.used_in:
+            return False
+        return bool(self.evaluate(item, s).suggestion)
+
+    def keep(self, item, s):
+        hierarchy.keep_space(item.target)
 
     def fix(self, item, s, evaluation):
         if item.is_wall:
@@ -305,6 +318,9 @@ class Placement(Step):
     def ok_text(self, item, s):
         if item.is_wall:
             return "Wall: ifc_class set"
+        if item.used_in and not item.is_plane and hierarchy.space_kept(item.target):
+            space = hierarchy.current_space(item.target)
+            return f"Kept in {space.name}" if space is not None else "Kept outside the spaces"
         return "Grouped" if item.used_in or item.is_plane else "Not on a floor plane"
 
     def fix_label(self, item):
@@ -355,7 +371,9 @@ STAGES = {
                     "Move each origin where its mount puts it. Origins set by hand are left alone; "
                     "click a point in the preview to set one",
                     "Accept the selected origins where they are now; nothing moves (Back to Auto undoes it)"),
-    'HIERARCHY': Stage("Grouped", ""),
+    'HIERARCHY': Stage("Grouped", "",
+                       "The selected objects belong where they are now (a switch or a sign on a room's edge): "
+                       "keep them in their space; moving one to another space checks it again"),
     'FRONT': Stage("Turned", "Only fixes that need no pick: a front set for another axis, or a wall object's side "
                              "away from the wall. Pick the others in the preview",
                    "The selected models' front doesn't matter: leave them as they are (picking a side sets it)"),

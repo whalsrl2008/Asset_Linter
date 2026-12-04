@@ -738,6 +738,27 @@ def test_hierarchy():
     slabs = [i for i in state.items if i.kind == 'OBJECT' and i.obj.name in {"SLB_Living", "SLB_Upper"}]
     assert len(slabs) == 2 and all(rules.evaluate(i, s).status == cv.OK for i in slabs)
 
+    # An Empty holding spaces (an apartment unit) groups them: it is no object standing on a floor.
+    unit = bpy.data.objects.new("Unit01", None)
+    scene.collection.objects.link(unit)
+    space.parent = unit
+    shelf = box("SM_Shelf", (0.6, -0.6, 0))
+    shelf.parent = unit  # sits in the unit, not in its room yet
+    bpy.context.view_layer.update()
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+    place = {i.obj.name: i for i in state.items if i.kind == 'PLACE'}
+    assert "Unit01" not in place, sorted(place)
+    shelf_row = place["SM_Shelf"]
+    assert rules.evaluate(shelf_row, s).issues == [(cv.WARNING, "Stands on SLB_Living, not grouped under SPC_Living")]
+    assert not rules.can_keep(place["SLB_Living"], s)  # a floor plane is grouped, not kept
+    # Keep As Is: the shelf stays where it is, and passes until it moves to another space.
+    assert rules.can_keep(shelf_row, s) and rules.keep_as_is(shelf_row, s)
+    assert shelf.parent == unit
+    assert rules.evaluate(shelf_row, s).status == cv.OK
+    assert steps.of('PLACE').ok_text(shelf_row, s) == "Kept in Unit01"
+    shelf.parent = bpy.data.objects["SPC_Kitchen"]
+    assert rules.evaluate(shelf_row, s).status == cv.WARNING
+
 
 def test_origin():
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1293,10 +1314,10 @@ def test_materials():
         return obj
 
     image = bpy.data.images.new
-    seat_bc = image("T_FUR_Chair_Seat_01_BC", 4, 4)
+    seat_bc = image("T_FUR_Chair01_Seat_01_BC", 4, 4)
     seat_n = image("chair_nrm", 4, 4)
-    packed = image("T_FUR_Chair_Seat_01_ORM", 4, 4)
-    seat = material("M_FUR_Chair_Seat_01_Tex", textures=[(seat_bc, "Base Color"), (seat_n, 'NORMAL'),
+    packed = image("T_FUR_Chair01_Seat_01_ORM", 4, 4)
+    seat = material("M_FUR_Chair01_Seat_01_Tex", textures=[(seat_bc, "Base Color"), (seat_n, 'NORMAL'),
                                                         (packed, 'MRA')])
     good = material("M_Met_Painted_Yel_01_Prm")
     material("M_Met_Painted_Yel_01_Tex.001")  # numbered: kept apart from the checks below
@@ -1313,10 +1334,18 @@ def test_materials():
     sofa_tex = image("sofa_diffuse", 4, 4)
     sofa_mat = material("Material.003", textures=[(sofa_tex, "Base Color")])
     fan_mat = material("M_FUR_Fan_All_01_Prm")
+    arm_tex = image("arm_color", 4, 4)
+    no_number = material("M_FUR_Chair_Arm_01_Tex", textures=[(arm_tex, "Base Color")])  # the old form
     mesh_object("SM_FUR_Chair01", seat, good, wrong_prop, instance, no_color, unknown_name, unknown_color,
-                short_number, wrong_case, old_etc, legacy, unnamed)
+                short_number, wrong_case, old_etc, legacy, unnamed, no_number)
     mesh_object("SM_FUR_Sofa01", sofa_mat)
     mesh_object("SM_APP_Fan01", fan_mat)
+    # Several objects (an object and its instance, or copies) share the model's name, without a number.
+    door_tex, frame_tex = image("door_color", 4, 4), image("frame_color", 4, 4)
+    door_mat = material("M_OPN_Door01_All_01_Tex", textures=[(door_tex, "Base Color")])
+    frame_mat = material("M_OPN_Frame_All_01_Tex", textures=[(frame_tex, "Base Color")])
+    door = mesh_object("SM_OPN_Door01", door_mat, frame_mat)
+    scene.collection.objects.link(bpy.data.objects.new("SM_OPN_Door01.001", door.data))
     assert bpy.ops.asset_linter.scan() == {'FINISHED'}
     mats = {i.mat.name: i for i in state.items if i.kind == 'MATERIAL'}
     texs = {i.image.name: i for i in state.items if i.kind == 'TEXTURE'}
@@ -1324,7 +1353,7 @@ def test_materials():
     def ev(name, rows=None):
         return rules.evaluate((rows or mats)[name], s)
 
-    assert ev("M_FUR_Chair_Seat_01_Tex").status == cv.OK, ev("M_FUR_Chair_Seat_01_Tex").issues
+    assert ev("M_FUR_Chair01_Seat_01_Tex").status == cv.OK, ev("M_FUR_Chair01_Seat_01_Tex").issues
     assert ev("M_Met_Painted_Yel_01_Prm").status == cv.OK, ev("M_Met_Painted_Yel_01_Prm").issues
     assert "should end in _Prm" in ev(wrong_prop.name).issues[0][1]
     assert ev(wrong_prop.name).suggestion == "M_Met_Painted_Red_01_Prm"
@@ -1341,15 +1370,24 @@ def test_materials():
     assert ev(old_etc.name).issues[0][1] == "Unknown Type 'Etc' (ETC is an object category, for unique materials)"
     assert ev(legacy.name).suggestion == "M_Wod_Raw_Brn_01_Prm", ev(legacy.name).suggestion
     assert ev(unnamed.name).suggestion == ""  # nothing tells shared or unique
-    assert ev(sofa_mat.name).suggestion == "M_FUR_Sofa_All_01_Tex", ev(sofa_mat.name).suggestion
+    assert ev(sofa_mat.name).suggestion == "M_FUR_Sofa01_All_01_Tex", ev(sofa_mat.name).suggestion
     fan = [m for _, m in ev(fan_mat.name).issues]
-    assert fan == ["Used by APP objects, not FUR", "No object named Fan uses it (used by SM_APP_Fan01)"] or         fan == ["Used by APP objects, not FUR"], fan
+    assert fan == ["Used by APP objects, not FUR", "AssetName takes the object's number: Fan01"], fan
+    # A unique material names its object with the number: Chair -> Chair01.
+    old_form = ev(no_number.name)
+    assert [m for _, m in old_form.issues] == ["AssetName takes the object's number: Chair01"], old_form.issues
+    assert old_form.suggestion == "M_FUR_Chair01_Arm_01_Tex", old_form.suggestion
+    shared = ev(door_mat.name)
+    assert [m for _, m in shared.issues] == ["Used by 2 objects: AssetName without the number: Door"], shared.issues
+    assert shared.suggestion == "M_OPN_Door_All_01_Tex", shared.suggestion
+    assert [m for _, m in ev(frame_mat.name).issues] == ["No object named Frame uses it (used by SM_OPN_Door01, "
+                                                        "SM_OPN_Door01.001)"], ev(frame_mat.name).issues
 
     # Textures follow their material, with the map type the shader use asks for.
-    assert ev("T_FUR_Chair_Seat_01_BC", texs).status == cv.OK, ev("T_FUR_Chair_Seat_01_BC", texs).issues
-    assert ev("chair_nrm", texs).suggestion == "T_FUR_Chair_Seat_01_N", ev("chair_nrm", texs).suggestion
-    mra = ev("T_FUR_Chair_Seat_01_ORM", texs)  # metallic in the red channel: MRA, not ORM
-    assert "should end in _MRA" in mra.issues[0][1] and mra.suggestion == "T_FUR_Chair_Seat_01_MRA", mra
+    assert ev("T_FUR_Chair01_Seat_01_BC", texs).status == cv.OK, ev("T_FUR_Chair01_Seat_01_BC", texs).issues
+    assert ev("chair_nrm", texs).suggestion == "T_FUR_Chair01_Seat_01_N", ev("chair_nrm", texs).suggestion
+    mra = ev("T_FUR_Chair01_Seat_01_ORM", texs)  # metallic in the red channel: MRA, not ORM
+    assert "should end in _MRA" in mra.issues[0][1] and mra.suggestion == "T_FUR_Chair01_Seat_01_MRA", mra
     assert rules.expected(texs["chair_nrm"], s) == "T_<its material's parts>_<MapType>"
 
     # Words the project adds: a Type, a surface word and a color, kept in the convention.
@@ -1374,18 +1412,18 @@ def test_materials():
     # Renaming the material first keeps its textures' suggestions (they follow the new name).
     rules.apply_fix(mats[legacy.name], s)
     assert legacy.name == "M_Wod_Raw_Brn_01_Prm"
-    seat.name = "M_FUR_Chair_Back_01_Tex"
-    assert ev("chair_nrm", texs).suggestion == "T_FUR_Chair_Back_01_N", ev("chair_nrm", texs).suggestion
-    seat.name = "M_FUR_Chair_Seat_01_Tex"
+    seat.name = "M_FUR_Chair01_Back_01_Tex"
+    assert ev("chair_nrm", texs).suggestion == "T_FUR_Chair01_Back_01_N", ev("chair_nrm", texs).suggestion
+    seat.name = "M_FUR_Chair01_Seat_01_Tex"
 
     # Files: name, packing and folder.
     seat_bc.source = 'FILE'
     seat_bc.filepath = "C:/project/elsewhere/seat_color.png"
-    issues = [m for _, m in ev("T_FUR_Chair_Seat_01_BC", texs).issues]
+    issues = [m for _, m in ev("T_FUR_Chair01_Seat_01_BC", texs).issues]
     assert "File name 'seat_color.png' differs from the image name" in issues, issues
     assert "Not in a texture folder (03_Textures, textures)" in issues, issues
-    seat_bc.filepath = "C:/project/03_Textures/T_FUR_Chair_Seat_01_BC.png"
-    assert ev("T_FUR_Chair_Seat_01_BC", texs).status == cv.OK, ev("T_FUR_Chair_Seat_01_BC", texs).issues
+    seat_bc.filepath = "C:/project/03_Textures/T_FUR_Chair01_Seat_01_BC.png"
+    assert ev("T_FUR_Chair01_Seat_01_BC", texs).status == cv.OK, ev("T_FUR_Chair01_Seat_01_BC", texs).issues
     sofa_tex.filepath_raw = os.path.join(bpy.app.tempdir, "sofa_diffuse.png")
     sofa_tex.file_format = 'PNG'
     sofa_tex.save()
@@ -1467,6 +1505,9 @@ def test_i18n():
             "Duplicate numbering ('.001')": "Blender 자동 번호('.001')가 붙음",
             "  Met  ·  Metal": "  Met  ·  금속",
             "Apply to Selected": "선택 항목 적용",
+            "AssetName takes the object's number: Chair01": "AssetName에 오브젝트 번호를 넣어야 함: Chair01",
+            "Used by 2 objects: AssetName without the number: Door":
+                "오브젝트 2개가 사용함: AssetName에서 번호를 빼야 함: Door",
         }
         for english, korean in cases.items():
             assert i18n.tr_any(english) == korean, (english, i18n.tr_any(english))
@@ -1690,6 +1731,83 @@ def test_move_on():
     assert active() == ('FRONT', order[2]), active()  # the last one: nothing left, it stays
 
 
+def test_hide_done():
+    """Models that passed everything leave the view and come back; what a person hid stays hidden."""
+    import tempfile
+
+    from asset_linter import hide_done
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state = scene.asset_linter
+    layer = bpy.context.view_layer
+    bad_material = bpy.data.materials.new("Open_Material")
+
+    def add(name, material=None):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        if material is not None:
+            mesh.materials.append(material)
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        return obj
+
+    done, other, unfinished, painted, mine = (add("Done"), add("Other"), add("Open_Model"),
+                                              add("Painted", bad_material), add("Mine"))
+    light = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", 'POINT'))
+    scene.collection.objects.link(light)
+    mine.hide_set(True)
+    layer.update()
+
+    real = rules.evaluate
+
+    def stub(item, s, with_suggestion=True):
+        name = item.target.name if item.target is not None else "Open"
+        return cv.Evaluation(cv.ERROR if name.startswith("Open") else cv.OK, [], "")
+
+    rules.evaluate = stub
+    try:
+        assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+        state.active_index = next(i for i, x in enumerate(state.items) if x.kind == 'OBJECT' and x.obj == unfinished)
+        done.select_set(True)
+        state.hide_done = True
+        assert done.hide_get() and other.hide_get()
+        assert not unfinished.hide_get() and not painted.hide_get()  # its material is not done
+        assert not light.hide_get()
+
+        # The row picked stays visible, even when its model is done.
+        state.active_index = next(i for i, x in enumerate(state.items) if x.kind == 'OBJECT' and x.obj == done)
+        assert not done.hide_get() and unfinished.hide_get() is False
+        state.active_index = next(i for i, x in enumerate(state.items) if x.kind == 'OBJECT' and x.obj == unfinished)
+        assert done.hide_get()
+
+        # Fixed: the model joins the hidden ones. A scan sees all of them and hides them again.
+        bad_material.name = "Fine_Material"
+        hide_done.refresh(bpy.context, state)
+        assert painted.hide_get()
+        with hide_done.suspended(bpy.context):
+            assert not done.hide_get() and not painted.hide_get() and mine.hide_get()
+            assert done.select_get()  # the selection comes back with it
+        assert done.hide_get() and painted.hide_get()
+        assert bpy.ops.asset_linter.scan() == {'FINISHED'} and other.hide_get()  # the first row (Done) is active
+
+        path = os.path.join(tempfile.mkdtemp(), "hide_done.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+        assert other.hide_get()  # back after saving
+
+        state.hide_done = False
+        assert not done.hide_get() and not painted.hide_get() and not other.hide_get()
+        assert mine.hide_get()  # a person hid this one
+        assert "_asset_linter_done" not in done
+    finally:
+        rules.evaluate = real
+
+    bpy.ops.wm.open_mainfile(filepath=path)
+    saved = bpy.data.objects["Done"]
+    assert not saved.hide_get() and "_asset_linter_done" not in saved and bpy.data.objects["Mine"].hide_get()
+    assert not bpy.context.scene.asset_linter.hide_done
+
+
 def test_spatial_empties():
     """Empties named by a spatial prefix are the spatial hierarchy, even before they have an ifc_class."""
     from asset_linter import hierarchy, inventory
@@ -1812,11 +1930,93 @@ def test_texture_files():
     assert os.path.isfile(os.path.join(folder, "textures", "maple_col.png"))
 
 
+def test_qt_only():
+    """With the Qt window closed nothing checks rows; while it is open, a real mesh change still reaches them."""
+    import bmesh
+
+    from asset_linter import normals, ui
+    from asset_linter.properties import ASSETLINTER_Conventions
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    state, s = scene.asset_linter, scene.asset_linter_conv
+
+    def cube(name, location, flip=()):
+        mesh = bpy.data.meshes.new(name)
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=1)
+        bm.faces.ensure_lookup_table()
+        for index in flip:
+            bm.faces[index].normal_flip()
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        obj.location = location
+        return obj
+
+    good = cube("SM_ETC_Good01", (0, 0, 0))
+    bad = cube("SM_ETC_Bad01", (3, 0, 0), flip=(1,))
+    bpy.context.view_layer.update()
+    assert bpy.ops.asset_linter.scan() == {'FINISHED'}
+
+    # The Blender panel only opens the window, whatever the sheet holds.
+    class Recorder:
+        def __init__(self):
+            self.calls = []
+
+        def operator(self, idname, **_kwargs):
+            self.calls.append(idname)
+
+        def label(self, **_kwargs):
+            self.calls.append("label")
+
+    panel = type("Panel", (), {"layout": Recorder()})()
+    evaluate = rules.evaluate
+    rules.evaluate = lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("the panel checked a row"))
+    try:
+        ui._LauncherPanel.draw(panel, bpy.context)
+    finally:
+        rules.evaluate = evaluate
+    assert len(panel.layout.calls) == 1
+    assert not any(getattr(h, "__module__", "").startswith("asset_linter")
+                   for h in bpy.app.handlers.depsgraph_update_post)
+    assert not hasattr(bpy.types, "ASSETLINTER_UL_sheet")
+
+    # Every convention setting has a place in the Qt window.
+    source = open(os.path.join(os.path.dirname(asset_linter.__file__), "qt_conventions.py"), encoding="utf-8").read()
+    missing = [key for key in ASSETLINTER_Conventions.__annotations__ if f'"{key}"' not in source]
+    assert missing == [], missing
+
+    # Shown without reading a single mesh again.
+    read = []
+    real = normals._signature
+    normals._signature = lambda mesh: (read.append(mesh.name), real(mesh))[1]
+    try:
+        with normals.cached():
+            assert len(normals.check(bad).wrong) == 1 and normals.check(good).wrong == ()
+        assert read == []
+        # What fixes and the export read is never the remembered one.
+        normals.check(bad)
+        assert read == [bad.data.name]
+    finally:
+        normals._signature = real
+
+    # A depsgraph update reporting new geometry is what ends the trust.
+    good.data.polygons[0].flip()
+    good.data.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    depsgraph.update()
+    normals.forget(good.data)  # what the sheet's handler does for a mesh the depsgraph reports
+    with normals.cached():
+        assert len(normals.check(good).wrong) == 1
+
+
 asset_linter.register()
 failed = False
 for test in (test_conventions, test_blender, test_export_objects, test_flatten, test_bake_export, test_isolate,
              test_hierarchy, test_origin, test_front, test_scale, test_guid, test_categories, test_materials, test_lights, test_i18n, test_normals,
-             test_alike_materials, test_move_on, test_texture_files, test_spatial_empties):
+             test_alike_materials, test_move_on, test_texture_files, test_spatial_empties, test_hide_done, test_qt_only):
     try:
         test()
         print(f"PASS {test.__name__}")

@@ -19,7 +19,7 @@ from typing import NamedTuple
 import bpy
 from mathutils import Matrix, Vector
 
-from . import hierarchy, origin
+from . import hierarchy, normals, origin
 
 FRONT_KEY = "front_axis"
 AXIS_ITEMS = [
@@ -89,6 +89,7 @@ def set_front(obj, face, s):
         data.transform(turn)
         if isinstance(data, bpy.types.Mesh):
             data.update()
+            normals.forget(data)
         back = turn.inverted()
         for user in [o for o in bpy.data.objects if o.data == data]:
             user.matrix_basis = user.matrix_basis @ back

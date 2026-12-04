@@ -528,12 +528,29 @@ def has_image_textures(material):
 
 
 def object_asset(s, obj):
-    """The object's name without its prefix, category, number and part: SM_FUR_Chair01_Seat -> Chair."""
+    """The object's name without its prefix, category and part, keeping its number: SM_FUR_Chair01_Seat ->
+    Chair01."""
     core = cv.NUMBERED_RE.sub("", obj.name)
     prefix = object_prefix(s, obj)
     if core.startswith(prefix):
         core = core[len(prefix):]
-    return re.sub(r"\d+$", "", core.split("_", 1)[0])
+    return core.split("_", 1)[0]
+
+
+def _unnumbered(asset):
+    return re.sub(r"\d+$", "", asset)
+
+
+def material_assets(s, material, users=None):
+    """The AssetNames a unique material may take. Made for one object, it names that object with its number
+    (Chair01); used by several (instances, or copies of the same model) it names the model without one
+    (Chair)."""
+    if users is None:
+        users = [o for o in material_users(material) if o.type == 'MESH']
+    assets = sorted({object_asset(s, o) for o in users})
+    if len(users) > 1:
+        return sorted({_unnumbered(a) or a for a in assets})
+    return assets
 
 
 def material_issues(material, s):
@@ -568,8 +585,6 @@ def material_issues(material, s):
     else:
         if not _PASCAL_RE.fullmatch(name):
             issues.append((cv.WARNING, "AssetName should be PascalCase"))
-        elif re.search(r"\d$", name):
-            issues.append((cv.WARNING, "AssetName is the object's name without its number"))
         if not _PASCAL_RE.fullmatch(third):
             issues.append((cv.WARNING, "Part should be PascalCase (All for the whole object)"))
         issues += _unique_users(material, tokens[0], name, s)
@@ -670,9 +685,18 @@ def _unique_users(material, category, asset, s):
     if not any(category_of(s, o) == category for o in users):
         found = ", ".join(sorted({category_of(s, o) for o in users}))
         issues.append((cv.WARNING, f"Used by {found} objects, not {category}"))
-    if not any(object_asset(s, o) == asset for o in users):
-        names = ", ".join(sorted(o.name for o in users)[:3])
-        issues.append((cv.WARNING, f"No object named {asset} uses it (used by {names})"))
+    assets = material_assets(s, material, users)
+    if asset not in assets:
+        same = [a for a in assets if _unnumbered(a) == _unnumbered(asset)]
+        if same and len(users) == 1:
+            # M_APP_AirPurifier_Body_01_Tex on SM_APP_AirPurifier04 alone: the number is all that is missing.
+            issues.append((cv.WARNING, f"AssetName takes the object's number: {same[0]}"))
+        elif same:
+            # M_OPN_Door01_All_01_Tex on Door01 and its instances: the model, not one of them.
+            issues.append((cv.WARNING, f"Used by {len(users)} objects: AssetName without the number: {same[0]}"))
+        else:
+            names = ", ".join(sorted(o.name for o in users)[:3])
+            issues.append((cv.WARNING, f"No object named {asset} uses it (used by {names})"))
     return issues
 
 
@@ -715,7 +739,11 @@ def suggest_material(material, s, is_taken):
         first = ""  # 'Etc' or 'fur': too unsure to call it unique; let the words decide
 
     if first in CATEGORIES:
-        asset = re.sub(r"\d+$", "", cv.make_body(cv.tokenize(rest[1]), 'PASCAL').replace("_", "")) if len(rest) > 1 else ""
+        asset = cv.make_body(cv.tokenize(rest[1]), 'PASCAL').replace("_", "") if len(rest) > 1 else ""
+        assets = material_assets(s, material)
+        if asset not in assets:
+            # Chair on SM_FUR_Chair01 alone takes its number; Chair01 on several chairs drops it.
+            asset = next((a for a in assets if _unnumbered(a) == _unnumbered(asset)), asset)
         part = cv.make_body(cv.tokenize(rest[2]), 'PASCAL').replace("_", "") if len(rest) > 2 else "All"
         parts = [first, asset or "Asset", part]
     else:
@@ -727,8 +755,7 @@ def suggest_material(material, s, is_taken):
         users = [o for o in material_users(material) if o.type == 'MESH']
         categories = {category_of(s, o) for o in users}
         if not kind_type and prop == "Tex" and len(categories) == 1:
-            user = sorted(users, key=lambda o: o.name)[0]
-            parts = [categories.pop(), object_asset(s, user) or "Asset", "All"]
+            parts = [categories.pop(), (material_assets(s, material, users) or ["Asset"])[0], "All"]
         elif not kind_type:
             return ""
         else:

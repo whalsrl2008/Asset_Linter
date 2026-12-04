@@ -9,7 +9,7 @@ from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from . import conventions as cv
-from . import bake, front, guid, i18n, inventory, isolate, navigation, normals, origin, rules, scale, scanner, similar, steps, texfile
+from . import bake, front, guid, hide_done, i18n, inventory, isolate, navigation, normals, origin, rules, scale, scanner, similar, steps, texfile
 from .properties import ROLE_LABELS, SCOPE_ITEMS, STAGE_ITEMS
 
 
@@ -44,6 +44,13 @@ def index_of(state, key):
 
 
 def move_on(state, s, key):
+    """Go on from the row worked on, then leave out the models this finished (with Hide Done on)."""
+    _next_issue(state, s, key)
+    if state.hide_done:
+        hide_done.apply(bpy.context, state)
+
+
+def _next_issue(state, s, key):
     """After the row `key` was worked on: once it has no issues left (or is gone), the next row of the step
     that still has issues becomes active; otherwise the row stays active, wherever a rescan put it."""
     if key is None:
@@ -553,6 +560,10 @@ class ASSETLINTER_OT_export_usdz(Operator, ExportHelper):
         col.prop(self, "ifc_properties")
 
     def execute(self, context):
+        with hide_done.suspended(context):  # Hide Done is a way of looking, not a limit on the export
+            return self._export(context)
+
+    def _export(self, context):
         state, s = _state(context)
         failing = [label for key, label, *_ in STAGE_ITEMS if rules.stage_counts(state, s)[key][0]]
         if failing and not self.export_anyway:
@@ -637,22 +648,10 @@ def _without_properties(objects, ifc):
             owner[key] = value
 
 
-class ASSETLINTER_OT_open_window(Operator):
-    bl_idname = "asset_linter.open_window"
-    bl_label = "Open Sheet Window"
-    bl_description = "Show the sheet in a separate window that can be resized and moved"
-
-    def execute(self, context):
-        if navigation.open_sheet_window(context) is None:
-            _report(self, {'WARNING'}, "Could not open a window")
-            return {'CANCELLED'}
-        return {'FINISHED'}
-
-
 class ASSETLINTER_OT_open_qt_sheet(Operator):
     bl_idname = "asset_linter.open_qt_sheet"
-    bl_label = "Open Qt Sheet"
-    bl_description = "Show the sheet in a Qt window with sorting, column resizing and multi-row editing (prototype)"
+    bl_label = "Open Asset Linter"
+    bl_description = "Open the Asset Linter window: scanning, checks, fixes, conventions and exports all happen there"
 
     @classmethod
     def poll(cls, context):
@@ -682,7 +681,7 @@ class ASSETLINTER_OT_export_objects(Operator, ExportHelper):
 
     def execute(self, context):
         objects = scanner.scope_objects(context, self.scope)
-        with isolate.suspended(context):
+        with hide_done.suspended(context), isolate.suspended(context):
             count = inventory.write_csv(self.filepath, objects, self.include_custom)
         _report(self, {'INFO'}, f"Exported {count} objects")
         return {'FINISHED'}
@@ -707,7 +706,6 @@ classes = (
     ASSETLINTER_OT_export_csv,
     ASSETLINTER_OT_export_objects,
     ASSETLINTER_OT_export_usdz,
-    ASSETLINTER_OT_open_window,
     ASSETLINTER_OT_open_qt_sheet,
 )
 

@@ -62,12 +62,49 @@ def spatial_class(obj):
                  if obj.name.startswith(prefix) and len(obj.name) > len(prefix)), None)
 
 
+def is_spatial_group(obj):
+    """A level of the spatial structure: a spatial object, or an Empty holding one (Unit01 holding the
+    apartment's SPC_ spaces), which groups the spaces rather than stands in one."""
+    if spatial_class(obj):
+        return True
+    return obj.type == 'EMPTY' and any(spatial_class(child) for child in obj.children_recursive)
+
+
 def is_candidate(obj, s):
     """Objects that can be grouped: hierarchy roots, or objects sitting directly in a spatial container."""
-    if spatial_class(obj) or is_plane(obj, s) or is_wall(obj, s):
+    if is_spatial_group(obj) or is_plane(obj, s) or is_wall(obj, s):
         return False
     parent = obj.parent
-    return parent is None or spatial_class(parent) is not None
+    return parent is None or is_spatial_group(parent)
+
+
+# MARK: Keep As Is
+
+KEPT_KEY = "space_kept"  # on the object: the space it was accepted in ("-" for none)
+
+
+def current_space(obj):
+    """The nearest spatial group above the object, or None."""
+    parent = obj.parent
+    while parent is not None and not is_spatial_group(parent):
+        parent = parent.parent
+    return parent
+
+
+def _space_label(obj):
+    space = current_space(obj)
+    return space.name if space is not None else "-"
+
+
+def keep_space(obj):
+    """Accept the object in the space it is in now (a switch or a sign on a room's edge); nothing moves."""
+    obj[KEPT_KEY] = _space_label(obj)
+
+
+def space_kept(obj):
+    """True when the object was accepted where it is and has not moved to another space since."""
+    stored = obj.get(KEPT_KEY)
+    return stored is not None and str(stored) == _space_label(obj)
 
 
 # MARK: geometry
